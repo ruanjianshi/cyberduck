@@ -1013,4 +1013,4 @@ UV_PROJECT_ENVIRONMENT="$HOME/venvs/unilab" \
 ### 11.6 前滚任务（CyberDuckRollFlat）状态（2026-12-18 纠偏）
 
 旧 `deploy/cyberduck_roll_v1` 与 `logs/reference/cyberduck_roll_final.mp4` 对应的是“点头/蹭地 + 门控站姿”策略：真实躯干仅到 ~135°，从未越过 180° 倒立或完成一圈前滚；旧 `roll360=1.00` 来自累加器棘轮缺陷，已标记撤回，**不要用于部署或作为效果基准**。
-当前任务已改为严格矢状对齐的连续前滚指标（固定出生侧向轴投影角、离开矢状面即重置进度、`check_roll.py` 独立评估 `min_align/final_align`）；对称动作 CEM 已证明 CyberDuck 可干净翻过头部 >360°（独立 `theta_max≈384°`、`min_align≈0.99`、头顶接触），但策略学习和稳定落地仍在迭代中，最新记录见 `docs/cyberduck_roll_training_zh.md`；未达到“干净前滚+四轮站起”前不发布前滚模型。
+当前任务已改为严格矢状对齐的连续前滚指标（固定出生侧向轴投影角、离开矢状面即重置进度、`check_roll.py` 独立评估 `min_align/final_align`）。2026-12-18 已交付并发布 `deploy/cyberduck_roll_v2/`（单 59→14 ONNX：对称动作表前滚 96 步 + 落地 MLP 64 步 + HOME 站姿 MLP；闭环 4 seed/32 env 验证 `theta=360°、min_align=0.98、真实倒立、头顶接触、stand=1.00、h=0.219m、tilt=0.3°、wheels=1.00、vxy=0.03m/s、falls=0`）；视频 `videos/roll/cyberduck_roll_v2.mp4`，详细记录见 `docs/cyberduck_roll_training_zh.md §19`。

@@ -692,6 +692,80 @@ class CyberDuckRollWheelContactAfterRoll(_RollTermBase):
         return (count / 4.0) * _completion_gate(env, self._gate_lo, self._gate_hi, require_head=True)
 
 
+class CyberDuckRollSettleAfterRoll(_RollTermBase):
+    """Completion-gated positive settle reward: stationary, aligned stance.
+
+    Gaussian score in planar speed, yaw rate and heading drift (1 when stopped
+    and sagittal-aligned, ->0 when sliding/spinning/turned).  Rewards the
+    stationary HOME basin instead of penalising all landing attempts.
+    """
+
+    _WHEEL_SENSORS = (
+        "l_roller_front_contact",
+        "l_roller_back_contact",
+        "r_roller_front_contact",
+        "r_roller_back_contact",
+    )
+    _PARAMS = _RollTermBase._PREFIX_PARAMS | frozenset({"gate_lo", "gate_hi"})
+
+    def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        self._gate_lo = require_real(self.name, "gate_lo", cfg.params.get("gate_lo", math.radians(300.0)))
+        self._gate_hi = require_real(self.name, "gate_hi", cfg.params.get("gate_hi", math.radians(340.0)))
+        self._wheel_views = tuple(env.scene.bind_sensor_data((name,)) for name in self._WHEEL_SENSORS)
+
+    def __call__(self, env: ManagerBasedRlEnv, **params: object) -> torch.Tensor:
+        del params
+        self._update_accum(env)
+        state = _ensure_roll_state(env)
+        body = self._root_view(env)
+        quat = body.quat_w[:, 0, :].to(dtype=torch.float32, device=env.device)
+        lin_w = body.lin_vel_w[:, 0, :].to(dtype=torch.float32, device=env.device)
+        ang_w = body.ang_vel_w[:, 0, :].to(dtype=torch.float32, device=env.device)
+        lin_b = quat_apply_inverse(quat, lin_w)
+        l0 = state["l0_xy"]
+        y_w = quat_apply(quat, torch.tensor([0.0, 1.0, 0.0], dtype=torch.float32, device=env.device).expand(quat.shape[0], 3))
+        align = (y_w[:, 0] * l0[:, 0] + y_w[:, 1] * l0[:, 1]).clamp(-1.0, 1.0)
+        align_err = (1.0 - align).clamp(min=0.0, max=2.0)
+        speed_sq = torch.nan_to_num(lin_b[:, 0].square() + lin_b[:, 1].square(), nan=0.0)
+        yaw_sq = torch.nan_to_num(ang_w[:, 2].square(), nan=0.0)
+        wfrac = torch.zeros(env.num_envs, dtype=torch.float32, device=env.device)
+        for view in self._wheel_views:
+            wfrac = wfrac + _sensor_bool(view, env).to(dtype=torch.float32)
+        wfrac = wfrac / 4.0
+        score = torch.exp(
+            -(
+                speed_sq / 1.00
+                + yaw_sq / 1.00
+                + align_err.square() / 0.40
+            )
+        ) * wfrac.pow(2)
+        return score * _completion_gate(env, self._gate_lo, self._gate_hi, require_head=True)
+
+
+class CyberDuckRollPlanarSpeedAfterRoll(_RollTermBase):
+    """Completion-gated linear planar-speed penalty (dense braking gradient)."""
+
+    _PARAMS = _RollTermBase._PREFIX_PARAMS | frozenset({"gate_lo", "gate_hi"})
+
+    def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        self._gate_lo = require_real(self.name, "gate_lo", cfg.params.get("gate_lo", math.radians(300.0)))
+        self._gate_hi = require_real(self.name, "gate_hi", cfg.params.get("gate_hi", math.radians(340.0)))
+
+    def __call__(self, env: ManagerBasedRlEnv, **params: object) -> torch.Tensor:
+        del params
+        self._update_accum(env)
+        body = self._root_view(env)
+        quat = body.quat_w[:, 0, :].to(dtype=torch.float32, device=env.device)
+        lin_w = body.lin_vel_w[:, 0, :].to(dtype=torch.float32, device=env.device)
+        lin_b = quat_apply_inverse(quat, lin_w)
+        speed = torch.sqrt(
+            torch.nan_to_num(lin_b[:, 0].square() + lin_b[:, 1].square(), nan=0.0) + 1e-8
+        )
+        return speed * _completion_gate(env, self._gate_lo, self._gate_hi, require_head=True)
+
+
 class CyberDuckRollLandingComposite(_RollTermBase):
     """Completion-gated standing composite (height * upright * pose)."""
 
@@ -945,6 +1019,8 @@ class CyberDuckRollReset(ManagerTermBase):
             "midroll_pitch_min",
             "midroll_pitch_max",
             "midroll_omega_range",
+            "midroll_forward_vel_range",
+            "midroll_ankle_vel_range",
             "forward_vel_range",
             "tuck_overrides",
             "tuck_factor_range",
@@ -976,6 +1052,7 @@ class CyberDuckRollReset(ManagerTermBase):
                 raise ValueError(f"{self.name} unknown tuck joint {name!r}")
             self._tuck.append((joint_names.index(name), float(value)))
         self._ground_clearance = float(cfg.params.get("ground_clearance", 0.003))
+        self._ankle_idx = [joint_names.index(n) for n in ("l_ankle_joint", "r_ankle_joint") if n in joint_names]
         self._fk_state: tuple[Any, ...] | None = None
 
     def _reset_ids(self, env: ManagerBasedRlEnv, env_ids: Any) -> torch.Tensor:
@@ -1175,6 +1252,17 @@ class CyberDuckRollReset(ManagerTermBase):
             body_w[:, 1] = _ROLL_FWD_SIGN * omega
             root[mid_ids, 10:13] = quat_apply(quat_m, body_w)
 
+        # Optional forward root velocity for mid-roll landing spawns (matches
+        # the moving handoff state after the roll prefix).
+        mid_vx_raw = params.get("midroll_forward_vel_range", (0.0, 0.0))
+        mid_vx_lo, mid_vx_hi = self._pair(mid_vx_raw, (0.0, 0.0), f"{self.name} midroll_forward_vel_range")
+        if mid_ids.numel() > 0 and (mid_vx_hi > 0.0 or mid_vx_lo != 0.0):
+            vx = rng.uniform(mid_vx_lo, mid_vx_hi, (mid_ids.numel(),))
+            quat_m = quat[is_mid]
+            body_v = torch.zeros((mid_ids.numel(), 3), dtype=torch.float32, device=device)
+            body_v[:, 0] = vx
+            root[mid_ids, 7:10] = quat_apply(quat_m, body_v)
+
         default_q = entity.data.default_joint_pos(device)
         position = default_q.clone()
         width = position.shape[1]
@@ -1231,9 +1319,16 @@ class CyberDuckRollReset(ManagerTermBase):
             standing_z=stand_z,
             rng=rng,
         )
+        joint_velocity = torch.zeros_like(position)
+        ankle_raw = params.get("midroll_ankle_vel_range", (0.0, 0.0))
+        ankle_lo, ankle_hi = self._pair(ankle_raw, (0.0, 0.0), f"{self.name} midroll_ankle_vel_range")
+        if mid_ids.numel() > 0 and self._ankle_idx and (ankle_hi != 0.0 or ankle_lo != 0.0):
+            wheel_v = rng.uniform(ankle_lo, ankle_hi, (mid_ids.numel(),))
+            for idx in self._ankle_idx:
+                joint_velocity[mid_ids, idx] = wheel_v
         reset_mask = env.event_term_mask_buffer.scatter(ids)
         entity.write_root_state_tensor_to_sim(root, reset_mask)
-        entity.write_joint_state_to_sim_mask(position, torch.zeros_like(position), reset_mask)
+        entity.write_joint_state_to_sim_mask(position, joint_velocity, reset_mask)
 
         state = _ensure_roll_state(env)
         spawn_angle = torch.where(is_mid, mid_pitch, torch.zeros_like(mid_pitch))
@@ -1250,6 +1345,126 @@ class CyberDuckRollReset(ManagerTermBase):
         state["paid"][ids] = spawn_angle
         state["paid_boost"][ids] = spawn_angle
         state["head_latch"][ids] = is_mid
+        state["flat_gate"][ids] = 1.0
+        state["support"][ids] = 1.0
+        state["align_gate"][ids] = 1.0
+        state["prev_aligned"][ids] = True
+        state["prev_vz"][ids] = 0.0
+        state["episode_step"][ids] = 0
+        state["last_update_step"] = -1
+        state["last_accel_step"] = -1
+
+
+class CyberDuckRollHandoffReset(ManagerTermBase):
+    """Reset from snapshots of the roll-prefix handoff (landing training).
+
+    Samples stored robot states (root pose/vel + joint pos/vel) recorded while
+    the symmetric roll prefix is running, applies a random world yaw and small
+    noise, writes them to the sim, and initializes the roll state as completed
+    (frontier = 2*pi, head latch = true) so landing/stance rewards are active.
+    """
+
+    supports_reset_selection = True
+
+    def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
+        super().__init__(env)
+        import numpy as np
+
+        entity_cfg = cfg.params.get("asset_cfg")
+        entity_name = getattr(entity_cfg, "name", None) or "robot"
+        self._entity_name = str(entity_name)
+        path = str(cfg.params.get("snapshot_file", "/tmp/cyberduck_eval/handoff_snapshots.npz"))
+        data = np.load(path)
+        self._q = torch.tensor(data["q"], dtype=torch.float32, device=env.device)
+        self._z = torch.tensor(data["z"], dtype=torch.float32, device=env.device)
+        self._v = torch.tensor(data["v"], dtype=torch.float32, device=env.device)
+        self._w = torch.tensor(data["w"], dtype=torch.float32, device=env.device)
+        self._qpos_j_np = np.asarray(data["qpos_joints"], dtype=np.float32)
+        self._qvel_j_np = np.asarray(data["qvel_joints"], dtype=np.float32)
+        self._n = int(self._q.shape[0])
+        self._pos_noise = float(cfg.params.get("position_noise", 0.02))
+        self._vel_noise = float(cfg.params.get("velocity_noise", 0.15))
+        self._jpos_noise = float(cfg.params.get("joint_pos_noise", 0.05))
+        self._jvel_noise = float(cfg.params.get("joint_vel_noise", 2.0))
+
+    def _reset_ids(self, env: ManagerBasedRlEnv, env_ids: Any) -> torch.Tensor:
+        if env_ids is None:
+            return torch.arange(env.num_envs, dtype=torch.int64, device=env.device)
+        if hasattr(env_ids, "mask"):
+            return torch.nonzero(env_ids.mask, as_tuple=False).flatten()
+        return env_ids.to(dtype=torch.int64, device=env.device)
+
+    def __call__(self, env: ManagerBasedRlEnv, env_ids: Any, **params: object) -> None:
+        del params
+        ids = self._reset_ids(env, env_ids)
+        if ids.numel() == 0:
+            return
+        device = env.device
+        rng = env.rng
+        entity = env.scene[self._entity_name]
+        n = ids.numel()
+        idx = torch.floor(rng.random((n,)) * self._n).to(device=device, dtype=torch.long).clamp_(0, self._n - 1)
+        yaw = rng.uniform(-math.pi, math.pi, (n,)).to(device=device, dtype=torch.float32)
+        cy = torch.cos(yaw * 0.5)
+        sy = torch.sin(yaw * 0.5)
+        zeros = torch.zeros_like(cy)
+        qz = torch.stack([cy, zeros, zeros, sy], dim=1)  # wxyz
+        qs = self._q[idx]
+        # q_new = qz * qs (Hamilton, wxyz)
+        w1, x1, y1, z1 = qz[:, 0], qz[:, 1], qz[:, 2], qz[:, 3]
+        w2, x2, y2, z2 = qs[:, 0], qs[:, 1], qs[:, 2], qs[:, 3]
+        quat = torch.stack(
+            [
+                w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+                w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+                w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+                w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+            ],
+            dim=1,
+        )
+        cyaw = torch.cos(yaw)
+        syaw = torch.sin(yaw)
+        def rotz(v: torch.Tensor) -> torch.Tensor:
+            return torch.stack(
+                [cyaw * v[:, 0] - syaw * v[:, 1], syaw * v[:, 0] + cyaw * v[:, 1], v[:, 2]],
+                dim=1,
+            )
+        lin = rotz(self._v[idx]) + rng.normal(0.0, self._vel_noise, (n, 3)).to(device=device)
+        ang = rotz(self._w[idx]) + rng.normal(0.0, self._vel_noise * 0.5, (n, 3)).to(device=device)
+        root = entity.data.default_root_state(device).clone()
+        origins = env.scene.env_origins(device)
+        root[ids, 0:2] = origins[ids, 0:2] + rng.uniform(-self._pos_noise, self._pos_noise, (n, 2)).to(device=device)
+        root[ids, 2] = origins[ids, 2] + self._z[idx] + rng.uniform(0.0, 0.005, (n,)).to(device=device)
+        root[ids, 3:7] = quat
+        root[ids, 7:10] = lin
+        root[ids, 10:13] = ang
+        reset_mask = env.event_term_mask_buffer.scatter(ids)
+        entity.write_root_state_tensor_to_sim(root, reset_mask)
+        # Write ALL non-root qpos/qvel columns (including passive roller joints
+        # tied by the timing-belt equality) exactly as captured, so no
+        # constraint violation occurs; joint angles are unchanged by yaw.
+        backend = env.backend
+        ids_np = ids.detach().cpu().numpy()
+        idx_np = idx.detach().cpu().numpy()
+        qpos_view = backend._qpos_view
+        qvel_view = backend._qvel_view
+        qpos_view[ids_np, 7:] = self._qpos_j_np[idx_np]
+        qvel_view[ids_np, 6:] = self._qvel_j_np[idx_np]
+
+        state = _ensure_roll_state(env)
+        wq, xq, yq, zq = quat[:, 0], quat[:, 1], quat[:, 2], quat[:, 3]
+        spawn_yaw = torch.atan2(2.0 * (wq * zq + xq * yq), 1.0 - 2.0 * (yq * yq + zq * zq))
+        l0 = torch.stack([-torch.sin(spawn_yaw), torch.cos(spawn_yaw)], dim=1).to(dtype=torch.float32)
+        state["l0_xy"][ids] = l0
+        z_w = _body_axis_world(quat, 2)
+        theta0 = torch.atan2(z_w[:, 0] * l0[:, 1] - z_w[:, 1] * l0[:, 0], z_w[:, 2])
+        state["prev_theta"][ids] = theta0
+        full = torch.full((n,), 2.0 * math.pi, dtype=torch.float32, device=device)
+        state["accum"][ids] = full
+        state["max_accum"][ids] = full
+        state["paid"][ids] = full
+        state["paid_boost"][ids] = full
+        state["head_latch"][ids] = True
         state["flat_gate"][ids] = 1.0
         state["support"][ids] = 1.0
         state["align_gate"][ids] = 1.0
@@ -1506,6 +1721,7 @@ __all__ = [
     "CyberDuckRollFlatnessPenalty",
     "CyberDuckRollHeadActionPenalty",
     "CyberDuckRollHeadContactAfterRoll",
+    "CyberDuckRollHandoffReset",
     "CyberDuckRollHeadPivot",
     "CyberDuckRollHeadTuck",
     "CyberDuckRollHeightAfterRoll",
@@ -1516,6 +1732,7 @@ __all__ = [
     "CyberDuckRollPhaseCommand",
     "CyberDuckRollPhaseCommandCfg",
     "CyberDuckRollPhaseObs",
+    "CyberDuckRollPlanarSpeedAfterRoll",
     "CyberDuckRollPoseAfterRoll",
     "CyberDuckRollProgress",
     "CyberDuckRollProgressBoost",
@@ -1523,6 +1740,7 @@ __all__ = [
     "CyberDuckRollReset",
     "CyberDuckRollRiseVelocity",
     "CyberDuckRollSagittalPenalty",
+    "CyberDuckRollSettleAfterRoll",
     "CyberDuckRollStandTax",
     "CyberDuckRollSymmetryPenalty",
     "CyberDuckRollTeacherMatch",

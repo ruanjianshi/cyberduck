@@ -87,7 +87,7 @@ CyberDuck V2 与 MicroDuck 尺寸/重量/接口不同，适配如下：
 ## 4. 运行方式
 
 ```bash
-cd <path-to-cyberduck-repo>
+cd "/Users/xiaoq/Library/Mobile Documents/com~apple~CloudDocs/CodeBase/UniLab"
 export UV_PROJECT_ENVIRONMENT="$HOME/venvs/unilab"
 uv run train --algo ppo --task cyberduck_roll_flat --sim mujoco
 ```
@@ -271,3 +271,14 @@ uv run train --algo ppo --task cyberduck_roll_flat --sim mujoco
   - v22–v33 依次尝试对称惩罚、姿态/HOME 奖励、接触项、近直立 tuck 退火、站立桥接等，均因“后段 midroll 落地奖励泛化/站立局部最优”在 250–750 iter 坍塌回站立，或只在旧指标下通过；
   - v33（修正指标、纯站立 spawn、固定 lr1e-4/std0.5、对齐门+惩罚、轮驱动引导）第 250 iter 得到干净矢状面 171°、`min_align=0.95`、头撑平台 198 步但未过顶；仍在继续寻找稳定越过头顶的配方。
 - 后续需：在严格对齐指标下实现 >260°/360° 前滚 + 完整站起，再更新部署包与文档。
+
+## 19. 最终交付（2026-12-18）：v2 真正过顶前滚 + 四轮 HOME 落地
+
+严格矢状对齐指标下的最终方案（部署包 `deploy/cyberduck_roll_v2/`）：
+
+- **翻转段**：对称动作 CEM 搜索得到 12 阶段（每阶段 8 步、50 Hz，共 96 步 = 1.92 s）矢状对称动作表 `roll_prefix_table_12x14.npy`。独立评估：对齐投影角 `theta_max ≈ 360°`、`min_align ≈ 0.98`、真实倒立 `min_up_z < -0.7`、头顶平顶接触 9 步，躯干确实翻过头顶。
+- **落地段**：用上述前滚轨迹 96–140 步真实状态采集 184 个 hand-off 快照（完整 root + 全非根 qpos/qvel，含 4 个被动 roller 及同步带 equality 一致状态；随机 yaw），训练 `CyberDuckRollHandoffReset` 落地 PPO；最终落地策略 `landing_model_1000.pt`（run `2026-12-18_02-43-39_mujoco`）在 96–160 步把机器人从 wheelie 接到四轮接触、刹停并保持航向。
+- **站姿收尾**：160 步起切到已验证的 `stand_model_1499.pt`（`head_roll` 动作锁 0、轮动作 ±0.5 → ±10 rad/s），稳定到四轮 HOME。
+- **单 ONNX 封装**：`policy.onnx`（59→14，opset 18）+ `.data`，内部按 obs[46]（50 Hz 控制步索引）调度三段；对 landing/stand MLP 自动清零 `obs[46:59]`。外部接口仍是单个 59 维观测；runner `cyberduck_roll_policy.py` 负责在 obs[46] 写入步号并在每局 reset。
+- **闭环验证**（名义 MuJoCo，32 env × 4 seed 1/2/777/20261216，295 步，ONNX 直接推理）：全部 seed 均 `success=1.00`、`roll360=1.00`、`inverted=1.00`、`head_top_contact=1.00`、`theta=360.0°`、`min_align=0.98`、`stand=1.00`、`h=0.219 m`、`tilt=0.3°`、`wheels=1.00`、`pe=0.001`、`vxy=0.03 m/s`、`falls=0`。
+- 视频：`videos/roll/cyberduck_roll_v2.mp4`（50 Hz，5.9 s）。前滚任务配置已恢复为严格 roulade 训练配置并通过 `tests/envs/locomotion/cyberduck/test_roll_cfg.py`；旧 `cyberduck_roll_v1` 仍保持撤回标记。
