@@ -1,0 +1,13 @@
+# @package _global_
+# MuJoCo owner for the CyberDuck forward-roll (roulade) task.
+defaults:
+  - /task/cyberduck_roll_flat/base
+  - _self_
+
+training:
+  task_name: CyberDuckRollFlat
+  sim_backend: mujoco
+play_profile:
+  enabled: true
+  env:
+    render_spacing: 2.0

@@ -1,0 +1,246 @@
+# @package _global_
+# CyberDuck side-step: only the goal is given, the gait must be discovered.
+#
+# Two things made self-discovery impossible before:
+#   1. the velocity kernel saturates (standing still keeps ~93% of a 0.08 m/s
+#      command), so there was no gradient toward moving;
+#   2. a fall ended the episode (worth ~100), which dwarfs the ~0.045/step the
+#      best possible side-step could earn.
+# This task removes both: the reward pays for actual upright lateral progress
+# (any millimetre counts), and falls no longer terminate - lying down only costs
+# the time needed to stand back up. No phase clock, no teacher, no posture or
+# upright constraints: whatever gait produces lateral motion is accepted.
+defaults:
+  - /task/cyberduck_drive_flat/base
+  - _self_
+
+algo:
+  max_iterations: 27000
+  # One-click recipe: 512 envs on CPU, warm-start from the 10-D standing
+  # policy (leg actions only, head held at HOME). Training from scratch does
+  # not work: random exploration topples the robot (or it stays standing).
+  # The warm-start checkpoint lives under the task log root; its observation
+  # normalizer has the twist-vy and clock (sin/cos) dimensions patched to a
+  # sane width because the stand task never saw a nonzero command or clock.
+  num_envs: 512
+  save_interval: 500
+  load_run: "warmstart_leg10_stand/model_1499.pt"
+  # Discovering a new gait needs real exploration: the stand-tuned 0.3/1e-3
+  # collapsed to std 0.11 by iter 1000 and the policy never left "stand still".
+  actor:
+    distribution_cfg:
+      init_std: 0.5
+  algorithm:
+    entropy_coef: 3.0e-3
+
+env:
+  commands:
+    twist:
+      ranges:
+        lin_vel_x: [0.0, 0.0]
+        lin_vel_y: [-0.08, 0.08]
+        ang_vel_z: [0.0, 0.0]
+      rel_standing_envs: 0.1
+    # Gait clock in the existing body_pose slots: [prefix(4), sin, cos].
+    # No observation dimension is added; the 59/62 contract is unchanged.
+    body_pose:
+      _target_: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckSkillClockCommandCfg
+      resampling_time_range: [1000.0, 1000.0]
+      frequency_hz: 1.0
+      initial_phase_range: [0.0, 6.283185307179586]
+      prefix: [0.0, 0.0, 0.0, 0.0]
+  actions:
+    # Leg-only action space: 4 joints per leg + the two ankle velocity drives.
+    # The neck/head actuators are left uncommanded and hold the HOME keyframe.
+    joint_pos:
+      _target_: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckLegPositionActionCfg
+      hold_joint_names: [neck_pitch_joint, head_pitch_joint, head_yaw_joint, head_roll_joint]
+      actuator_names:
+        - l_hip_yaw_joint
+        - l_hip_roll_joint
+        - l_hip_pitch_joint
+        - l_calf_joint
+        - r_hip_yaw_joint
+        - r_hip_roll_joint
+        - r_hip_pitch_joint
+        - r_calf_joint
+    wheel_vel:
+      actuator_names: [l_ankle_joint, r_ankle_joint]
+  observations:
+    policy:
+      terms:
+        actions:
+          func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckPaddedAction
+    critic:
+      terms:
+        actions:
+          func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckPaddedAction
+  terminations:
+    # A pitch/tilt limit would end honest stepping attempts; a low-root limit
+    # only kills genuinely fallen/lying states. Without it the pure-goal
+    # reward let a run sit on the floor (h=0.099) indefinitely, where the
+    # height penalty (-0.006/step) was still cheaper than learning to stand
+    # back up. 0.12 m is below any working crouch and above the sitting pose.
+    bad_orientation: null
+    root_height:
+      func: unilab.envs.mdp.root_height_below_minimum
+      params:
+        minimum_height: 0.12
+
+reward:
+  tracking_lin_vel:
+    weight: 0.0
+  # A zero-command exp kernel must not be a positive reward here: standing
+  # still would collect weight 2.0 (0.04/step), ~12x what a correct side-step
+  # earns, and the robot would simply stand. Heading stability is enforced
+  # inside lateral_progress instead, as a smooth factor on yaw rate.
+  tracking_ang_vel:
+    weight: 0.0
+  # STAGE 3: S2 held lift 0.88-0.92 with +0.048/-0.038 m/s at a +/-0.02
+  # command. Raise the command to +/-0.04 and the weight to 800 (a 0.04 m/s
+  # strafe is worth ~0.013/step against the 0.04/step lift income). max_step
+  # still clips the per-step credit at 0.005 m (0.25 m/s).
+  # Filtered lateral speed: an oscillation (left-right sway) cancels inside
+  # the 0.6 s low-pass, so only sustained translation keeps earning.
+  lateral_progress:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckFilteredLateralProgress
+    weight: 500.0
+    params:
+      command_name: twist
+      entity_name: robot
+      time_constant: 0.6
+      max_speed: 0.20
+      min_height: 0.15
+      max_tilt: 0.5
+      forward_speed_std: 0.30
+      yaw_rate_std: 0.30
+  # Phase-conditioned leg lift: the swing foot must clear the ground during its
+  # clock half-cycle, for 40-300 ms. Standing still earns nothing here.
+  phase_swing:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckPhaseSwingLift
+    weight: 1.0
+    params:
+      sensor_groups:
+        - [l_roller_front_contact, l_roller_back_contact]
+        - [r_roller_front_contact, r_roller_back_contact]
+      clock_command_name: body_pose
+      swing_gate: 0.2
+      min_air_time: 0.06
+      max_air_time: 0.25
+      stance_reward: 0.0
+      stance_penalty: 0.25
+      entity_name: robot
+      yaw_rate_limit: 0.3
+      min_height: 0.15
+      max_tilt: 0.5
+      min_swing_hip_action: 0.3
+  # Command-scaled stride: clearance and landing step are *targets* that grow
+  # with |vy_cmd| (0.04 m/s -> 3.2 cm lift / 2 cm step; 0.08 -> 5.2 / 4 cm).
+  # Gaussian kernels make both too-small and too-large moves pay less.
+  phase_stride:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckPhaseStride
+    weight: 0.0
+    params:
+      sensor_groups:
+        - [l_roller_front_contact, l_roller_back_contact]
+        - [r_roller_front_contact, r_roller_back_contact]
+      clock_command_name: body_pose
+      command_name: twist
+      entity_name: robot
+      swing_gate: 0.2
+      min_air_time: 0.06
+      clearance_base: 0.012
+      clearance_gain: 0.5
+      clearance_std: 0.010
+      max_clearance: 0.06
+      step_gain: 0.5
+      step_std: 0.008
+      max_step: 0.05
+      yaw_rate_limit: 0.3
+      min_height: 0.15
+      max_tilt: 0.5
+      min_swing_hip_action: 0.3
+  # Foot placement in the commanded lateral direction, capped at step_target:
+  # the lift term alone lets the policy splay both legs outward without moving.
+  phase_placement:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckPhaseFootPlacement
+    weight: 0.0
+    params:
+      sensor_groups:
+        - [l_roller_front_contact, l_roller_back_contact]
+        - [r_roller_front_contact, r_roller_back_contact]
+      clock_command_name: body_pose
+      command_name: twist
+      entity_name: robot
+      step_target: 0.015
+      swing_gate: 0.2
+      min_air_time: 0.06
+      yaw_rate_limit: 0.3
+  # A fall ends the episode; paying only the lost future reward made
+  # "lift a foot, topple, reset" profitable because the lift reward inside the
+  # 60-250 ms window was collected before the reset. -20 * dt = -0.4 per fall
+  # turns that loop negative while staying small next to a 500-step episode.
+  fall_penalty:
+    func: unilab.envs.mdp.is_terminated
+    weight: -25.0
+  # The command fixes forward speed and yaw rate at zero. These penalties are
+  # deliberately soft: the consistency factor inside lateral_progress already
+  # stops a drifting robot from earning, while a hard penalty would also
+  # punish the forward/yaw transients that ANY stepping exploration makes and
+  # push the policy back to "stand still". They only tip the balance away from
+  # sustained drift.
+  forward_speed:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckBodyVelocityPenalty
+    weight: -0.05
+    params:
+      axis: 0
+      std: 0.25
+  heading_drift:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckHeadingDrift
+    weight: -0.5
+  yaw_rate:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckBodyVelocityPenalty
+    weight: -0.15
+    params:
+      axis: 2
+      std: 0.25
+  # Side-stepping is a leg skill. Rolling both ankle drives diagonally (hips
+  # steered ~25 deg) gives a body-frame vy for free and was the local optimum
+  # every run fell into; at the ~4.8 rad/s needed for 0.19 m/s it costs
+  # 0.009/step here, more than the 0.0064/step a correct side-step can earn.
+  # Balance-scale wheel motion (<1 rad/s) costs ~0.0001/step and stays cheap.
+  wheel_vel:
+    func: unilab.envs.mdp.joint_vel_l2
+    weight: -0.02
+    params:
+      asset_cfg:
+        _target_: SceneEntityCfg
+        name: robot
+        joint_names: [l_ankle_joint, r_ankle_joint]
+  # Standing is the prerequisite, but it must not be a profitable end state:
+  # at 0.08 the stand-still bonus (0.0016/step) was the only positive reward
+  # most runs could find and every run converged to it. At 0.02 standing still
+  # earns 0.0004/step against 0.0064/step for a correct side-step, while the
+  # squared-tilt penalty below still gives a gradient back to vertical from
+  # ANY posture (the exp kernel alone is flat at 40 deg).
+  upright:
+    weight: 0.02
+    params:
+      std: 0.30
+  flat_orientation:
+    func: unilab.envs.mdp.flat_orientation_l2
+    weight: -1.0
+  posture:
+    weight: 0.0
+  base_height:
+    # Gentle: weight shifting narrows the stance and lowers the body during a
+    # real side-step, so this must not exceed the lateral income (~0.006/step).
+    weight: -20.0
+    params:
+      target_height: 0.2196
+  alive:
+    weight: 0.0
+  action_rate:
+    weight: -0.01
+  joint_vel:
+    weight: -0.0005

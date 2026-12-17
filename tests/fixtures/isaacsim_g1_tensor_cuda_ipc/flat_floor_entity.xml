@@ -1,0 +1,9 @@
+<mujoco model="g1_flat_floor_entity">
+  <option integrator="implicitfast" timestep="0.006666666666666667"/>
+  <worldbody>
+    <body name="floor">
+      <!-- Mirrors the production G1 floor reach contract; see the owner asset. -->
+      <geom name="floor" type="box" size="24.0 24.0 0.05" pos="0 0 -0.05" mass="1"/>
+    </body>
+  </worldbody>
+</mujoco>

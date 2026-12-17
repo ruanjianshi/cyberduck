@@ -1,0 +1,356 @@
+# @package _global_
+# CyberDuck forward-roll (roulade) on flat ground.
+#
+# Ported from the official pollen-robotics/microduck_rl roulade task
+# (`microduck_roulade_env_cfg.py`, attempt 3 / run 5) to the shared CyberDuck
+# 59/62 observation + 14-D action contract.  Episodic state-based recipe, no
+# phase clock / no reference action / no teacher:
+#   * starts standing (50%) or mid-roll tucked 50-340 deg (50%, reverse
+#     curriculum), rolls forward over the flat top of the head, lands on feet;
+#   * the only dense progress signal is paid increments of the max-so-far
+#     true rotation about the fixed horizontal lateral axis (signed integral,
+#     so rocking cancels exactly; support + sagittal flatness gates at payout,
+#     paid rate capped at 5 rad/s; airborne/side advances are forfeited);
+#   * a flat-head-top ground contact in the 20-170 deg window latches the
+#     over-the-head roll; landing rewards open only when the rotation frontier
+#     crosses ~260 deg;
+#   * mid-roll spawn mixing shifts from 50/50 to 80/20 standing/mid-roll by
+#     6000 iterations at 24 steps/iter;
+#   * style terms (action_rate, arrival_damping, gentle_landing) follow the
+#     official curriculum; no always-on upright reward opposes the flip.
+#
+# CyberDuck adaptations: standing height 0.2196 m (HOME), MuJoCo FK ground
+# placement for spawns, head-roll box local +z is the flat head top, and the
+# support gate reads the full body-ground contact sensor set in scene_flat.xml.
+# Observations use true body-frame projected gravity (yaw-invariant) and keep
+# the command slots zero-padded.
+defaults:
+  - /task/cyberduck_stand_flat/base
+  - _self_
+
+algo:
+  # Official: PPO 10k iters x 4096 envs (98M samples/iter budget, 983M total).
+  # Local CPU run: 512 envs x 24 steps = 12k samples/iter, 20k iters total.
+  max_iterations: 16000
+  num_envs: 512
+  save_interval: 250
+  load_run: "warmstart_roll_v34/model_0.pt"
+  resume: null
+  actor:
+    obs_normalization: true
+    distribution_cfg:
+      init_std: 1.0
+  critic:
+    obs_normalization: true
+  algorithm:
+    # Fixed lr: adaptive KL schedule decayed to ~2e-5 on 512-env batches and
+    # froze the policy in a head-butting local optimum.
+    learning_rate: 1.0e-4
+    schedule: fixed
+    entropy_coef: 0.01
+
+env:
+  max_episode_seconds: 6.0
+  observations:
+    policy:
+      enable_corruption: false
+      terms:
+        # Yaw-invariant true body-frame gravity for the roll task; stock
+        # upvector is world-frame and depends on spawn yaw.
+        projected_gravity:
+          func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollBodyGravity
+        base_ang_vel:
+          func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckImuMisaligned
+          params: {sensor_name: gyro, mode: ang_vel, max_angle_deg: 0.0}
+    critic:
+      terms:
+        projected_gravity:
+          func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollBodyGravity
+  actions:
+    joint_pos:
+      delay_min_lag: 0
+      delay_max_lag: 0
+  events:
+    # Nominal (DR-off) run for reliable roll discovery / evaluation.  The
+    # official task enables sim2real DR on top of this same reward recipe;
+    # re-enable the inherited DR ranges when fine-tuning for transfer.
+    reset_root_state_uniform:
+      params:
+        pose_range: {x: [0.0, 0.0], y: [0.0, 0.0], z: [0.0, 0.0], roll: [0.0, 0.0], pitch: [0.0, 0.0], yaw: [0.0, 0.0]}
+        velocity_range: {x: [0.0, 0.0], y: [0.0, 0.0], z: [0.0, 0.0], roll: [0.0, 0.0], pitch: [0.0, 0.0], yaw: [0.0, 0.0]}
+    pd_gains:
+      params: {kp_range: [1.0, 1.0], kd_range: [1.0, 1.0]}
+    roller_friction:
+      params:
+        ranges: {0: [1.0, 1.0]}
+    joint_armature:
+      params:
+        ranges: {0: [0.01, 0.01]}
+    base_mass:
+      params: {scale_range: [1.0, 1.0]}
+    base_com:
+      params:
+        com_range: {x: [0.0, 0.0], y: [0.0, 0.0], z: [0.0, 0.0]}
+    head_com:
+      params:
+        com_range: {x: [0.0, 0.0], y: [0.0, 0.0], z: [0.0, 0.0]}
+    gravity:
+      params:
+        gravity_distribution_params: [[0.0, 0.0, -9.81], [0.0, 0.0, -9.81]]
+    encoder_bias:
+      params: {bias_range: [0.0, 0.0]}
+    joint_frictionloss:
+      params:
+        ranges:
+          "l_ankle_joint|r_ankle_joint": [0.003, 0.003]
+          "l_hip_yaw_joint|l_hip_roll_joint|l_hip_pitch_joint|l_calf_joint|neck_pitch_joint|head_pitch_joint|head_yaw_joint|head_roll_joint|r_hip_yaw_joint|r_hip_roll_joint|r_hip_pitch_joint|r_calf_joint": [0.02, 0.02]
+    joint_damping:
+      params:
+        ranges:
+          "l_ankle_joint|r_ankle_joint": [0.003, 0.003]
+          "l_hip_yaw_joint|l_hip_roll_joint|l_hip_pitch_joint|l_calf_joint|neck_pitch_joint|head_pitch_joint|head_yaw_joint|head_roll_joint|r_hip_yaw_joint|r_hip_roll_joint|r_hip_pitch_joint|r_calf_joint": [0.05, 0.05]
+    # Forward roll uses the full 14-D action contract (head is the pivot, so
+    # head_roll is NOT held at HOME; ankle velocity drives stay as in stand).
+    roll_reset:
+      func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollReset
+      mode: reset
+      params:
+        standing_prob: 0.5
+        midroll_prob: 0.5
+        standing_tilt_max: 0.0872664626      # 5 deg
+        standing_pitch_forward_max: 0.0
+        standing_pitch_back_max: 0.0
+        standing_omega_range: [0.0, 0.0]
+        standing_tuck_factor_range: [0.0, 0.0]
+        roll_limit: 0.0872664626             # 5 deg
+        midroll_pitch_min: 0.8726646260      # 50 deg
+        midroll_pitch_max: 5.9341194570      # 340 deg
+        midroll_omega_range: [0.0, 3.0]      # rad/s forward momentum
+        forward_vel_range: [0.0, 0.0]
+        tuck_overrides:
+          l_hip_pitch_joint: 1.45
+          l_calf_joint: -1.40
+          r_hip_pitch_joint: 1.45
+          r_calf_joint: -1.40
+          neck_pitch_joint: -0.6
+          head_pitch_joint: 1.1
+        tuck_factor_range: [0.3, 1.0]
+        joint_noise_std: 0.08
+        ground_clearance: 0.003
+        midroll_z_range: [0.10, 0.30]        # FK fallback only
+        standing_z_range: [0.20, 0.24]       # FK fallback only
+    push_robot:
+      params:
+        velocity_range:
+          x: [0.0, 0.0]
+          y: [0.0, 0.0]
+          z: [0.0, 0.0]
+          roll: [0.0, 0.0]
+          pitch: [0.0, 0.0]
+          yaw: [0.0, 0.0]
+  curriculum:
+    push_range:
+      params:
+        stages:
+          - {step: 0, params: {velocity_range: {x: [0.0, 0.0], y: [0.0, 0.0], z: [0.0, 0.0], roll: [0.0, 0.0], pitch: [0.0, 0.0], yaw: [0.0, 0.0]}}}
+    # Reverse-curriculum spawn mix (24 control steps per PPO iteration):
+    # 0->3000 iters 50/50, 3000->6000 65/35, >6000 80/20 standing/mid-roll.
+    roulade_spawn_mix:
+      func: unilab.envs.mdp.event_curriculum
+      params:
+        event_name: roll_reset
+        stages:
+          - {step: 0, params: {standing_prob: 1.0, midroll_prob: 0.0}}
+    action_rate_weight:
+      func: unilab.envs.mdp.reward_curriculum
+      params:
+        reward_name: action_rate
+        stages:
+          - {step: 0, weight: -0.1}
+          - {step: 36000, weight: -0.2}
+          - {step: 72000, weight: -0.4}
+    arrival_damping_weight:
+      func: unilab.envs.mdp.reward_curriculum
+      params:
+        reward_name: arrival_damping
+        stages:
+          - {step: 0, weight: 0.0}
+          - {step: 60000, weight: -0.025}
+          - {step: 84000, weight: -0.05}
+    gentle_landing_weight:
+      func: unilab.envs.mdp.reward_curriculum
+      params:
+        reward_name: gentle_landing
+        stages:
+          - {step: 0, weight: 0.002}
+          - {step: 60000, weight: 0.005}
+  terminations:
+    # Falling over / rolling is the task: only timeout and NaN guard remain.
+    bad_orientation: null
+    root_height: null
+    nan_state:
+      func: unilab.envs.mdp.nan_detection
+      time_out: false
+
+reward:
+  tracking_lin_vel:
+    weight: 0.0
+  tracking_ang_vel:
+    weight: 0.0
+  upright:
+    weight: 0.0
+  posture:
+    weight: 0.0
+  base_height:
+    weight: 0.0
+  joint_vel:
+    weight: 0.0
+  alive:
+    weight: 0.0
+  action_rate:
+    weight: -0.1
+  # ── Roulade task set (official MicroDuck weights/params, CyberDuck height) ─
+  roulade_progress:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollProgress
+    weight: 8.0
+    params:
+      target_angle: 6.283185307179586
+      max_paid_rate: 5.0
+  roulade_progress_boost:
+    # Extra frontier-only payoff beyond 120 deg to escape the head-stand
+    # plateau without changing early/earned progress incentives.
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollProgressBoost
+    weight: 16.0
+    params:
+      target_angle: 6.283185307179586
+      max_paid_rate: 5.0
+      boost_lo: 2.0943951024     # 120 deg
+  roulade_overspeed:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollOverspeedPenalty
+    weight: -0.1
+    params:
+      omega_max: 7.0
+  roulade_head_pivot:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollHeadPivot
+    weight: 0.5
+    params:
+      angle_lo: 0.5235987756     # 30 deg
+      angle_hi: 4.1887902048     # 240 deg
+      rate_norm: 2.0
+  roulade_head_tuck:
+    # Top-down-only head pivot companion: direct chin-tuck gradient while the
+    # flat top is on the floor and the body still rotates forward.
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollHeadTuck
+    weight: 0.75
+    params:
+      angle_lo: 0.5235987756     # 30 deg
+      angle_hi: 3.4906585039     # 200 deg
+      rate_norm: 2.0
+  roulade_head_action:
+    # Keep neck/head actions near neutral HOME while the trunk rolls through
+    # the head-pivot window; breaks the head-throwing anti-tuck local optimum.
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollHeadActionPenalty
+    weight: -0.001
+    params:
+      angle_lo: 0.3490658504     # 20 deg
+      angle_hi: 3.4906585039     # 200 deg
+  roulade_wheel_assist:
+    # Roller-drive guidance near inverted: both wheel actions toward +1.5
+    # (symmetric forward push) inside the late-roll window.
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollWheelAssist
+    weight: 0.8
+    params:
+      angle_lo: 1.9198621772     # 110 deg
+      angle_hi: 5.9341194570     # 340 deg
+      target_action: 1.5
+      asym_weight: 1.0
+      sigma: 1.5
+      rate_norm: 0.2
+  roulade_head_contact_after_roll:
+    # Near completion, head-on-ground is no longer acceptable: lift the head.
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollHeadContactAfterRoll
+    weight: -2.0
+    params:
+      gate_lo: 5.2359877560     # 300 deg
+      gate_hi: 5.9341194570     # 340 deg
+  roulade_wheel_contact_after_roll:
+    # Near completion, bring all four roller contacts back down.
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollWheelContactAfterRoll
+    weight: 2.0
+    params:
+      gate_lo: 5.2359877560     # 300 deg
+      gate_hi: 5.9341194570     # 340 deg
+  roulade_landing_composite:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollLandingComposite
+    weight: 4.0
+    params:
+      target_height: 0.2196
+      height_std: 0.04
+      upright_std: 0.40
+      pose_std: 0.40
+      gate_lo: 4.5378560552     # 260 deg
+      gate_hi: 5.7595865316     # 330 deg
+  roulade_upright_after_roll:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollUprightAfterRoll
+    weight: 1.5
+    params:
+      gate_lo: 4.5378560552
+      gate_hi: 5.7595865316
+  roulade_height_after_roll:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollHeightAfterRoll
+    weight: 1.0
+    params:
+      target_height: 0.2196
+      std: 0.04
+      gate_lo: 4.5378560552
+      gate_hi: 5.7595865316
+  roulade_landing_sharp:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollLandingSharp
+    weight: 2.0
+    params:
+      target_height: 0.2196
+      height_std: 0.015
+      upright_std: 0.3
+      gate_lo: 4.5378560552
+      gate_hi: 5.7595865316
+  roulade_stand_tax:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollStandTax
+    weight: 5.0
+    params:
+      target_height: 0.2196
+      gate_lo: 4.5378560552
+      gate_hi: 5.7595865316
+  roulade_rise_velocity:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollRiseVelocity
+    weight: 0.75
+    params:
+      max_height: 0.2296
+      gate_lo: 3.141592653589793   # 180 deg
+      gate_hi: 4.5378560552        # 260 deg
+  roulade_sagittal:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollSagittalPenalty
+    weight: -0.1
+  roulade_alignment:
+    # Keep the roll strictly sagittal: 1 - (body lateral axis . spawn lateral
+    # axis).  Prevents the 180-degree yaw twist that accumulated holonomy
+    # without a clean forward somersault.
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollAlignmentPenalty
+    weight: -1.0
+  roulade_lateral_vel:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollLateralVelocityPenalty
+    weight: -0.5
+  roulade_flatness:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollFlatnessPenalty
+    weight: -0.5
+  arrival_damping:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollArrivalDamping
+    weight: 0.0
+    params:
+      height_low: 0.19
+      height_high: 0.21
+      tilt_full_deg: 20.0
+      tilt_zero_deg: 45.0
+  gentle_landing:
+    # Self-negating |a_z| term: positive weight is a penalty.
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollVerticalAccelPenalty
+    weight: 0.002

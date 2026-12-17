@@ -1,0 +1,21 @@
+# @package _global_
+# FlashSAC mjwarp (GPU) owner for G1 WBT. The command carrier stays on MJWarp's
+# device-resident tensor path; canonical Manager terms own observations,
+# rewards, terminations, and reset lifecycle. Reset DR follows the SAC mjwarp
+# owner; angular velocity kicks are narrowed to zero because mjwarp does not
+# expose the interval angular root-velocity capability.
+defaults:
+  - /task/g1_motion_tracking/base
+  - _self_
+
+training:
+  task_name: G1MotionTracking
+  sim_backend: mjwarp
+  play_render_mode: record
+  # Reduce metric D2H frequency for the scoped tensor benchmark; capacity
+  # remains CLI-overridable so ring depth can be measured without task forks.
+  collector_metrics_interval: 100
+
+env:
+  events:
+    push_robot: null

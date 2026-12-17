@@ -1,0 +1,88 @@
+# @package _global_
+# CyberDuck omni-directional velocity tracking on flat ground.
+#
+# Inherits the shared CyberDuck observation/action contract and the deployment DR
+# stack from the stand task; only commands, tracking weights and the wheel
+# velocity penalty change. The task is wheeled: the ankles drive the four
+# rollers, hip_yaw steers the wheel planes (+/-0.436 rad) so a lateral command is
+# reached by rolling diagonally, and yaw comes from the left/right wheel
+# difference (differential drive).
+defaults:
+  - /task/cyberduck_stand_flat/base
+  - _self_
+
+algo:
+  max_iterations: 1500
+
+env:
+  commands:
+    twist:
+      # Hold a command for 10-15 s so tracking is measurable within an episode;
+      # 10% standing envs keep the stand skill alive.
+      resampling_time_range: [10.0, 15.0]
+      rel_standing_envs: 0.1
+      ranges:
+        # Feasibility probed open-loop on this asset:
+        #   straight drive 10 rad/s -> 0.30 m/s, stable
+        #   hip_yaw steering <=10 deg + drive -> crab at vy/vx ~ 0.18, stable
+        #   hip_yaw steering >=15 deg -> the robot falls
+        #   differential ankle +/-4..10 rad/s -> 2.0-2.3 rad/s yaw, stable
+        # So pure lateral (vx = 0, vy != 0) is physically unreachable: vy is a
+        # small crab channel only meaningful together with forward speed.
+        # Wheel ground speed = 20 rad/s * 0.0392 m/rad = 0.78 m/s.
+        lin_vel_x: [-0.5, 0.7]
+        # Lateral translation is a stepping skill, not a rolling one; it lives
+        # in the dedicated CyberDuckSideStepFlat task so this wheeled task keeps
+        # clean forward/yaw tracking.
+        lin_vel_y: [0.0, 0.0]
+        ang_vel_z: [-1.0, 1.0]
+
+reward:
+  # A lateral step needs the body to roll onto the stance foot; the stand
+  # task's tight upright (weight 2.0 / std 0.15) blocks that, so the walk task
+  # trades some attitude stiffness for roll freedom.
+  upright:
+    weight: 0.6
+    params:
+      std: 0.30
+  tracking_lin_vel:
+    weight: 2.0
+    params:
+      std: 0.3
+  tracking_ang_vel:
+    # std 0.5: commands reach 1.0 rad/s, and at std 0.3 the reward collapses to
+    # ~0 for any real yaw command, so the policy simply ignored wz in v1.
+    weight: 2.0
+    params:
+      std: 0.5
+  # Keep the legs near the rolling stance, but allow the steering/lean a wheeled
+  # gait needs.
+  posture:
+    weight: 0.8
+    # Steering needs hip_yaw; the stand std (0.10 rad) fights the +/-0.175 rad
+    # crab angle, so the walk task loosens the leg stds.
+    params:
+      std:
+        "l_hip_yaw_joint|r_hip_yaw_joint": 0.30
+        "l_hip_roll_joint|r_hip_roll_joint": 0.35
+        "l_hip_pitch_joint|r_hip_pitch_joint": 0.35
+        "l_calf_joint|r_calf_joint": 0.35
+  # Penalize leg motion only: the ankles are the drive and must spin freely.
+  joint_vel:
+    params:
+      asset_cfg:
+        _target_: SceneEntityCfg
+        name: robot
+        joint_names:
+          - l_hip_yaw_joint
+          - l_hip_roll_joint
+          - l_hip_pitch_joint
+          - l_calf_joint
+          - neck_pitch_joint
+          - head_pitch_joint
+          - head_yaw_joint
+          - head_roll_joint
+          - r_hip_yaw_joint
+          - r_hip_roll_joint
+          - r_hip_pitch_joint
+          - r_calf_joint

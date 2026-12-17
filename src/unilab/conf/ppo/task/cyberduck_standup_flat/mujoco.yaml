@@ -1,0 +1,12 @@
+# @package _global_
+defaults:
+  - /task/cyberduck_standup_flat/base
+  - _self_
+
+training:
+  task_name: CyberDuckStandUpFlat
+  sim_backend: mujoco
+play_profile:
+  enabled: true
+  env:
+    render_spacing: 2.0
