@@ -208,3 +208,7 @@ PYTHONPATH=src uv run --no-sync python -m unilab.tasks.supermimic.evaluate \
 - `env.commands.motion.compile` 在本移植默认 `false`（上游默认 true）；
   torch.compile 的 step-path 函数在 CUDA Linux 上可改为 `true`。
 - viser 仅验证会话接口，未在本机启动浏览器服务。
+
+## 6. 训练结果与问题记录
+
+- 2048-env 约 10 小时长训的最终评估结果、失败片段和待排查问题见 [supermimic_10h_eval_issues_zh.md](supermimic_10h_eval_issues_zh.md)。

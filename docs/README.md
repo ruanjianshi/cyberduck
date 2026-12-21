@@ -24,6 +24,7 @@
 |------|------|
 | [pi_plus 资产说明](pi_plus/pi_plus_asset_zh.md) | 高擎 Mini Pi Plus 22-DOF 资产、参考动作库、URDF/MJCF 差异审计 |
 | [SuperMimic pi_plus 移植](pi_plus/supermimic_pi_plus_zh.md) | SuperMimic 架构、训练/评估/渲染、配置与限制 |
+| [SuperMimic 10h 训练评估与问题记录](pi_plus/supermimic_10h_eval_issues_zh.md) | 2048-env 长训最终评估、失败片段与待排查问题 |
 | [UFO 多设计移植](pi_plus/ufo_pi_plus_zh.md) | RoboParty UFO：FB-CPR-Aux、TeCH、I-BFM LOGO、P-BFM 组件与配置 |
 
 ### CyberDuck（`docs/cyberduck/`）
