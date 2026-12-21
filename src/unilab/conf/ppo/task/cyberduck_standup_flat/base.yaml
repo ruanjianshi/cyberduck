@@ -1,0 +1,233 @@
+# @package _global_
+# CyberDuck fall-recovery / stand-up on flat ground.
+#
+# Uses the official 14-D CyberDuck action contract (12 joint-position + 2 wheel
+# velocity) and the 59/62 observation contract inherited from the stand task.
+# Episodes start from a physically valid fallen pose (no ground penetration);
+# the policy must get back to the HOME standing stance and stay there.
+#
+# Final one-shot recipe (2026-12-16):
+#   * Single 14-D policy, no gate / no runtime switching.
+#   * Warm start: warmstart_single_hybrid/model_0.pt (single-MLP distillation of
+#     the gated recovery+stand hybrid; see docs/cyberduck/cyberduck_standup_training_zh.md).
+#   * Final reward suite, head_roll target held at HOME, wheel velocity target
+#     clipped to +/-10 rad/s, full-flip fallen reset curriculum.
+#   * One launch: `uv run train --algo ppo --task cyberduck_standup_flat
+#     --sim mujoco` (2000 iters, lr 3e-5, sigma 0.08) -> target model.
+#
+# v2 (2026-12-14 evening) fixes found in the first 4000-iter run:
+#   1. CyberDuckFallenReset now places the lowest collision geom just above the
+#      floor via forward kinematics. The old fixed root height (0.05-0.09 m)
+#      buried the robot up to 0.16 m underground and MuJoCo flung it into the
+#      air at t=0 (root z jumped to 0.2-1.9 m, speeds up to 6 m/s).
+#   2. sigma was reset to 0.3 in warmstart_stand_s03 and entropy_coef lowered
+#      from 5e-3 to 1e-3; the first run's std grew 0.06 -> 1.32 (noisy policy).
+#   3. Height shaping: base_height -50 -> -100 plus a smooth upright-gated
+#      CyberDuckHeightProgress ("rise") term; the first run stalled in an
+#      upright crouch at z~0.145 with standing bonus never triggered.
+#   4. A fall_difficulty curriculum widens tilt/joint offsets in 3 stages:
+#      small lean -> side fall -> full flip.
+#
+# v5 (2026-12-15 early morning): v4 fixed posture (qe=0.12, wheels=0.66) but
+# exploration std collapsed 0.30 -> 0.05 early (mean_std 0.17 at iter 2249,
+# 0.05 at 6749) and only 4/16 envs stood. v5:
+#   - standing bonus now pays *contact fraction* (0..1) instead of an all-four
+#     cliff, so a 2-wheel upright pose gets partial credit and each additional
+#     contact wheel is rewarded;
+#   - four_wheel_contact weight 3 -> 5;
+#   - joint_deviation_l2 weight -10 -> -5;
+#   - warmstart warmstart_stand_s04 (sigma 0.4) and entropy_coef 2e-3 to keep
+#     exploration alive.
+#
+# v6 (2026-12-15 ~03:45): v5 reached four-roller contact (wheels=0.78) but by
+# splaying hip_roll to its +/-0.384 limit, lowering the body to ~0.20 m with a
+# 0.3 rad head yaw and qe=0.16. Add a dense HOME posture gate
+# exp(-mean_sq_joint_error / 0.15^2) on both the standing bonus and the
+# four-wheel contact reward, so only a HOME-like four-roller stance (drive
+# posture) collects the big stance rewards; splayed/contorted contact is
+# suppressed while the gradient still pulls back to HOME.
+#
+# v7 (2026-12-15 ~05:25): v6 stayed at HOME posture but never got up reliably
+# because the fall curriculum escalated to full flips after only 750 iters,
+# before four-roller HOME balance was consolidated. v7 uses a slower 5-stage
+# curriculum (small lean -> full flip over 3500 iters) with 5500 total iters
+# and a gentler posture gate std 0.20, warmstart warmstart_stand_s04.
+defaults:
+  - /task/cyberduck_stand_flat/base
+  - _self_
+
+algo:
+  max_iterations: 2000
+  num_envs: 512
+  save_interval: 500
+  # Warm start from the trained four-roller stand policy (copy with sigma 0.3
+  # so the fallen-start policy can explore beyond the stand-tuned 0.06).
+  load_run: "warmstart_single_hybrid/model_0.pt"
+  actor:
+    distribution_cfg:
+      init_std: 0.08
+  algorithm:
+    learning_rate: 3.0e-5
+    entropy_coef: 1.0e-3
+
+env:
+  max_episode_seconds: 10.0
+  commands:
+    twist:
+      ranges:
+        lin_vel_x: [0.0, 0.0]
+        lin_vel_y: [0.0, 0.0]
+        ang_vel_z: [0.0, 0.0]
+      rel_standing_envs: 1.0
+  events:
+    fallen_reset:
+      func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckFallenReset
+      mode: reset
+      params:
+        # Fallback height range is only used if the backend has no MuJoCo FK.
+        height_range: [0.20, 0.26]
+        joint_offset: 0.30
+        linear_velocity_scale: 0.10
+        angular_velocity_scale: 0.20
+        tilt_max: &pi 3.141592653589793
+        ground_clearance: 0.003
+  curriculum:
+    push_range:
+      params:
+        stages:
+          - {step: 0, params: {velocity_range: {x: [0.0, 0.0], y: [0.0, 0.0], z: [0.0, 0.0], roll: [0.0, 0.0], pitch: [0.0, 0.0], yaw: [0.0, 0.0]}}}
+    fall_difficulty:
+      func: unilab.envs.mdp.event_curriculum
+      params:
+        event_name: fallen_reset
+        stages:
+          # v20 continuation at full-flip difficulty.
+          - {step: 0, params: {tilt_max: 3.141592653589793, joint_offset: 0.30}}
+  actions:
+    joint_pos:
+      # Keep the official 14-D action layout, but hold head_roll at HOME so the
+      # policy cannot balance by tilting the head to the +0.208 rad limit.
+      _target_: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckLegPositionActionCfg
+      preserve_order: true
+      actuator_names:
+        - l_hip_yaw_joint
+        - l_hip_roll_joint
+        - l_hip_pitch_joint
+        - l_calf_joint
+        - neck_pitch_joint
+        - head_pitch_joint
+        - head_yaw_joint
+        - head_roll_joint
+        - r_hip_yaw_joint
+        - r_hip_roll_joint
+        - r_hip_pitch_joint
+        - r_calf_joint
+      hold_joint_names: [head_roll_joint]
+    wheel_vel:
+      # Stage B: cap wheel velocity target at +/-10 rad/s.
+      clip:
+        "l_ankle_joint|r_ankle_joint": [-10.0, 10.0]
+  terminations:
+    # A fallen state is the starting condition, so neither the orientation nor
+    # the height may terminate the episode; only the timeout does.
+    bad_orientation: null
+    root_height: null
+
+reward:
+  tracking_lin_vel:
+    weight: 0.0
+  tracking_ang_vel:
+    weight: 0.0
+  upright:
+    weight: 1.0
+    params:
+      std: 0.8
+  posture:
+    weight: 1.0
+  joint_deviation_l2:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckJointDeviationL2
+    weight: -20.0
+    params:
+      entity_name: robot
+      joint_weights:
+        head_roll_joint: 100.0
+        l_hip_yaw_joint: 2.0
+        r_hip_yaw_joint: 2.0
+        l_hip_roll_joint: 2.0
+        r_hip_roll_joint: 2.0
+  four_wheel_contact:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckFourWheelContact
+    weight: 8.0
+    params:
+      entity_name: robot
+      contact_sensors:
+        - l_roller_front_contact
+        - l_roller_back_contact
+        - r_roller_front_contact
+        - r_roller_back_contact
+      tilt_std: 0.50
+      contact_power: 2.0
+      posture_std: 0.20
+  base_height:
+    weight: -100.0
+    params:
+      target_height: 0.2196
+  # Smooth upright-gated height progress toward the standing height. Gives a
+  # continuous gradient out of the upright-crouch local optimum.
+  rise:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckHeightProgress
+    weight: 3.0
+    params:
+      entity_name: robot
+      min_height: 0.10
+      target_height: 0.2196
+      tilt_std: 0.50
+  # Standing bonus: +15 * dt = +0.3/step once upright at standing height.
+  standing:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckStandingBonus
+    weight: 15.0
+    params:
+      entity_name: robot
+      min_height: 0.20
+      max_tilt: 0.25
+      contact_sensors:
+        - l_roller_front_contact
+        - l_roller_back_contact
+        - r_roller_front_contact
+        - r_roller_back_contact
+      contact_power: 2.0
+      posture_std: 0.20
+  alive:
+    weight: 0.0
+  # Stand-up must not roll around: bound wheel velocity, planar root speed,
+  # yaw rate and xy drift from the reset location.
+  wheel_vel:
+    func: unilab.envs.mdp.joint_vel_l2
+    weight: -0.02
+    params:
+      asset_cfg:
+        _target_: SceneEntityCfg
+        name: robot
+        joint_names: [l_ankle_joint, r_ankle_joint]
+  planar_speed:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckPlanarSpeedPenalty
+    weight: -3.0
+    params:
+      entity_name: robot
+      std: 0.30
+  yaw_rate:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckBodyVelocityPenalty
+    weight: -0.3
+    params:
+      axis: 2
+      std: 0.20
+  position_drift:
+    func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckStartDriftPenalty
+    weight: -20.0
+    params:
+      entity_name: robot
+      std: 0.50
+  action_rate:
+    weight: -0.02
+  joint_vel:
+    weight: -0.0005

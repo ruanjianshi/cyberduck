@@ -1,0 +1,82 @@
+{
+  "model": "cyberduck_roll_v1",
+  "task": "CyberDuckRollFlat",
+  "description": "WITHDRAWN (2026-12-17): the old roll360/head-latch validation was inflated by a gated-delta accumulator exploit; true trunk pitch stayed within about -61..+136 deg and never inverted over the head. Do not use this package as a forward-roll model.",
+  "source": {
+    "roll_policy": "logs/rsl_rl_ppo/CyberDuckRollFlat/warmstart_roll_hybrid_dagger/round_2.pt",
+    "stand_policy": "logs/rsl_rl_ppo/CyberDuckStandUpFlat/warmstart_stand_s03/model_1499.pt",
+    "gate": "stand_mode = (obs[56] >= 0.64) and (tilt < 30 deg), tilt = acos(clamp(-gravity_body_z/||gravity_body||, -1, 1)); before gate the roll MLP acts, after gate the stand MLP acts on a copy of obs with command block [46:59] and last_action [32:46] zeroed"
+  },
+  "onnx": {
+    "file": "policy.onnx",
+    "inputs": {
+      "obs": [
+        1,
+        59
+      ]
+    },
+    "outputs": {
+      "actions": [
+        1,
+        14
+      ]
+    },
+    "opset": 18,
+    "parity_max_abs_diff_vs_torch": 2.9e-06
+  },
+  "observation_59": {
+    "0:3": "base_ang_vel body frame (gyro)",
+    "3:6": "projected gravity in body frame (roll-task clean convention; upright = [0, 0, -1])",
+    "6:18": "joint_pos(12) minus HOME in order [l_hip_yaw,l_hip_roll,l_hip_pitch,l_calf,neck_pitch,head_pitch,head_yaw,head_roll,r_hip_yaw,r_hip_roll,r_hip_pitch,r_calf]",
+    "18:32": "joint_vel(14) entity order [l legs4,l_ankle,neck4,head_roll,r legs4,r_ankle]",
+    "32:46": "last_action(14) raw policy action from previous tick",
+    "46:59": "roll phase command: [one_hot phase_idx 0..9 (10), linear phase in [0,1) (1), 1.0 (1), 0.0 (1)]; phase_idx = min(step // 8, 9), period 6.0 s (300 control steps at 50 Hz), resets to 0 at episode reset"
+  },
+  "action_14": {
+    "joint_pos_12": "order [l_hip_yaw,l_hip_roll,l_hip_pitch,l_calf,neck_pitch,head_pitch,head_yaw,head_roll,r_hip_yaw,r_hip_roll,r_hip_pitch,r_calf]; target = HOME + 0.5 * action",
+    "wheel_vel_2": "order [l_ankle,r_ankle]; target angular velocity = 20 * action rad/s; recommended deployment clamp +/-20 rad/s (task training uses angular target; no explicit clip in task action config)",
+    "HOME": {
+      "l_hip_yaw": 0.0,
+      "l_hip_roll": 0.0,
+      "l_hip_pitch": 1.134464,
+      "l_calf": -1.151917,
+      "neck_pitch": -1.521229,
+      "head_pitch": 1.451416,
+      "head_yaw": 0.0,
+      "head_roll": 0.0,
+      "r_hip_yaw": 0.0,
+      "r_hip_roll": 0.0,
+      "r_hip_pitch": 1.134464,
+      "r_calf": -1.151917
+    }
+  },
+  "validation": {
+    "protocol": "CyberDuckRollFlat task env, upright 0-deg HOME start, nominal environment (DR/action delay/observation noise disabled), 32 envs x 500 steps? -> 295 steps before timeout, 4 reset seeds (1,2,777,20261216)",
+    "roll360_completion_fraction": 1.0,
+    "final_standing_fraction_strict_last_50_steps": [
+      0.88,
+      0.88,
+      0.88,
+      0.94
+    ],
+    "final_height_mean_m": [
+      0.211,
+      0.207,
+      0.208,
+      0.215
+    ],
+    "final_tilt_mean_deg": [
+      11.8,
+      13.1,
+      12.7,
+      8.0
+    ],
+    "note": "stateless observable gate; final stance settles to h~0.21-0.22 m / tilt~3-13 deg. Roll performance 1.00 across all seeds."
+  },
+  "limitations": [
+    "WITHDRAWN: true trunk orientation never passed 180 deg; old roll360 metrics were false positives from the pre-fix accumulator.",
+    "Trained/evaluated in nominal MuJoCo task (domain randomization, action delay 16-30 ms and policy observation noise disabled in this iteration).",
+    "Model internally contains two MLP branches with an observable phase/tilt gate; external ONNX interface is a single 59->14 policy.",
+    "Not validated on real hardware; calibrate ankle velocity/timing-belt scale and 16-30 ms delay before deployment."
+  ]
+}

@@ -1,0 +1,80 @@
+<mujoco model="pi_plus flat scene">
+  <include file="pi_plus.xml"/>
+
+  <statistic center="0 0 0.38" extent="0.8"/>
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.1 0.1 0.1" specular="0.9 0.9 0.9"/>
+    <map fogstart="100.0" fogend="300.0"/>
+    <rgba haze="0.75 0.75 0.77 1"/>
+    <global azimuth="140" elevation="-20"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.55 0.55 0.57" rgb2="0.55 0.55 0.57"
+      width="512" height="3072"/>
+    <texture type="2d" name="groundplane" builtin="checker" rgb1="0.62 0.62 0.63"
+      rgb2="0.49 0.49 0.51" width="300" height="300"/>
+    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="1.25 1.25"
+      reflectance="0.0"/>
+  </asset>
+
+  <worldbody>
+    <geom name="floor" size="0 0 0.05" type="plane" material="groundplane"/>
+  </worldbody>
+
+  <sensor>
+    <!-- One contact sensor per collision geom, so task fragments can gate
+         termination/reward on feet, base, head, calves, arms or wrists. -->
+    <contact name="base_geom_0_contact" geom1="floor" geom2="base_geom_0" data="found" num="1" reduce="mindist"/>
+    <contact name="base_geom_1_contact" geom1="floor" geom2="base_geom_1" data="found" num="1" reduce="mindist"/>
+    <contact name="base_geom_2_contact" geom1="floor" geom2="base_geom_2" data="found" num="1" reduce="mindist"/>
+    <contact name="base_geom_3_contact" geom1="floor" geom2="base_geom_3" data="found" num="1" reduce="mindist"/>
+    <contact name="base_geom_4_contact" geom1="floor" geom2="base_geom_4" data="found" num="1" reduce="mindist"/>
+    <contact name="head_yaw_geom_contact" geom1="floor" geom2="head_yaw_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="head_pitch_geom_contact" geom1="floor" geom2="head_pitch_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="l_hip_pitch_geom_contact" geom1="floor" geom2="l_hip_pitch_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="l_hip_roll_geom_contact" geom1="floor" geom2="l_hip_roll_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="l_thigh_geom_contact" geom1="floor" geom2="l_thigh_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="l_calf_geom_0_contact" geom1="floor" geom2="l_calf_geom_0" data="found" num="1" reduce="mindist"/>
+    <contact name="l_calf_geom_1_contact" geom1="floor" geom2="l_calf_geom_1" data="found" num="1" reduce="mindist"/>
+    <contact name="l_calf_geom_2_contact" geom1="floor" geom2="l_calf_geom_2" data="found" num="1" reduce="mindist"/>
+    <contact name="l_calf_geom_3_contact" geom1="floor" geom2="l_calf_geom_3" data="found" num="1" reduce="mindist"/>
+    <contact name="l_ankle_pitch_geom_contact" geom1="floor" geom2="l_ankle_pitch_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="l_foot_contact" geom1="floor" geom2="l_ankle_roll_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="l_shoulder_pitch_geom_contact" geom1="floor" geom2="l_shoulder_pitch_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="l_shoulder_roll_geom_contact" geom1="floor" geom2="l_shoulder_roll_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="l_upper_arm_geom_contact" geom1="floor" geom2="l_upper_arm_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="l_elbow_geom_contact" geom1="floor" geom2="l_elbow_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="l_wrist_geom_contact" geom1="floor" geom2="l_wrist_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="r_hip_pitch_geom_contact" geom1="floor" geom2="r_hip_pitch_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="r_hip_roll_geom_contact" geom1="floor" geom2="r_hip_roll_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="r_thigh_geom_contact" geom1="floor" geom2="r_thigh_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="r_calf_geom_0_contact" geom1="floor" geom2="r_calf_geom_0" data="found" num="1" reduce="mindist"/>
+    <contact name="r_calf_geom_1_contact" geom1="floor" geom2="r_calf_geom_1" data="found" num="1" reduce="mindist"/>
+    <contact name="r_calf_geom_2_contact" geom1="floor" geom2="r_calf_geom_2" data="found" num="1" reduce="mindist"/>
+    <contact name="r_calf_geom_3_contact" geom1="floor" geom2="r_calf_geom_3" data="found" num="1" reduce="mindist"/>
+    <contact name="r_ankle_pitch_geom_contact" geom1="floor" geom2="r_ankle_pitch_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="r_foot_contact" geom1="floor" geom2="r_ankle_roll_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="r_shoulder_pitch_geom_contact" geom1="floor" geom2="r_shoulder_pitch_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="r_shoulder_roll_geom_contact" geom1="floor" geom2="r_shoulder_roll_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="r_upper_arm_geom_contact" geom1="floor" geom2="r_upper_arm_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="r_elbow_geom_contact" geom1="floor" geom2="r_elbow_geom" data="found" num="1" reduce="mindist"/>
+    <contact name="r_wrist_geom_contact" geom1="floor" geom2="r_wrist_geom" data="found" num="1" reduce="mindist"/>
+  </sensor>
+
+  <keyframe>
+    <!-- AMP default crouched stance (legged_lab pi_plus.py InitialStateCfg).
+         Foot soles are 4 mm clear of the floor at base z = 0.3648 (contact
+         height is 0.3608 m). -->
+    <key name="home"
+      qpos="0 0 0.3648 1 0 0 0 -0.25 0 0 0.65 -0.4 0 0 0.2 0 -1.2 -0.25 0 0 0.65 -0.4 0 0 -0.2 0 -1.2 0 0"
+      ctrl="-0.25 0 0 0.65 -0.4 0 0 0.2 0 -1.2 -0.25 0 0 0.65 -0.4 0 0 -0.2 0 -1.2 0 0"/>
+
+    <!-- Zero joint angles, legs straight; soles 4 mm clear at base z = 0.3802
+         (contact height 0.3762 m). Useful as a neutral base for new tasks. -->
+    <key name="stand"
+      qpos="0 0 0.3802 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"
+      ctrl="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/>
+  </keyframe>
+</mujoco>

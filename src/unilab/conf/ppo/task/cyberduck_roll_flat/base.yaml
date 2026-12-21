@@ -1,0 +1,1002 @@
+# @package _global_
+algo:
+  algo: ppo
+  algo_log_name: rsl_rl_ppo
+  seed: 1
+  num_envs: 512
+  num_steps_per_env: 24
+  max_iterations: 10000
+  save_interval: 50
+  obs_groups:
+    actor:
+    - actor
+    critic:
+    - critic
+  load_run: roll_repro/warmstart_single_model0.pt
+  checkpoint: -1
+  actor:
+    class_name: rsl_rl.models.MLPModel
+    hidden_dims:
+    - 1024
+    - 512
+    - 256
+    activation: elu
+    obs_normalization: true
+    distribution_cfg:
+      std_type: log
+      init_std: 0.06
+  critic:
+    class_name: rsl_rl.models.MLPModel
+    hidden_dims:
+    - 512
+    - 256
+    - 128
+    activation: elu
+    obs_normalization: true
+  algorithm:
+    class_name: rsl_rl.algorithms:PPO
+    value_loss_coef: 1.0
+    use_clipped_value_loss: true
+    clip_param: 0.2
+    entropy_coef: 0.0
+    num_learning_epochs: 10
+    num_mini_batches: 8
+    learning_rate: 0.0001
+    schedule: fixed
+    gamma: 0.0
+    lam: 0.0
+    desired_kl: 0.01
+    max_grad_norm: 1.0
+  resume: null
+training:
+  task_name: CyberDuckRollFlat
+  dp_collector_cpu_ids: null
+  device: null
+  logger: tensorboard
+  log_interval: 10
+  wandb_project: unilab
+  wandb_entity: null
+  wandb_group: null
+  wandb_job_type: null
+  wandb_name: null
+  wandb_tags: []
+  wandb_notes: null
+  wandb_mode: null
+  sim_backend: mujoco
+  collector_tensor_device: auto
+  nan_guard:
+    enabled: true
+    buffer_size: 100
+    max_envs_to_dump: 5
+    output_dir: null
+    check_interval: 32
+    capture_interval: 32
+  play_only: false
+  no_play: false
+  tf32_matmul: ieee
+  sim2sim_strict: true
+  play_render_mode: auto
+  play_env_num: 16
+  render_spacing: 1.0
+  play_steps: 200
+  cam_distance: 6.0
+  cam_elevation: -20.0
+  cam_azimuth: 90.0
+  cam_lookat: null
+  cam_tracking: false
+  cam_tracking_env_idx: 0
+  cam_tracking_extra_envs: 2
+  log_root: null
+  num_timesteps: null
+  log_dir: null
+  residual_freeze:
+    enabled: true
+    old_dims:
+    - 512
+    - 256
+    - 128
+env:
+  finite_validation_interval: 32
+  mjwarp_overflow_check_interval: 0
+  scene:
+    model_file: src/unilab/assets/robots/cyberduck/scene_flat.xml
+    default_keyframe_name: home
+    entities:
+      robot:
+        root_body_name: base_link
+        body_names:
+        - base_link
+        - head_roll_link
+        - l_ankle_link
+        - r_ankle_link
+        geom_names:
+        - l_roller_front_geom
+        - l_roller_back_geom
+        - r_roller_front_geom
+        - r_roller_back_geom
+        joint_names:
+        - l_hip_yaw_joint
+        - l_hip_roll_joint
+        - l_hip_pitch_joint
+        - l_calf_joint
+        - l_ankle_joint
+        - neck_pitch_joint
+        - head_pitch_joint
+        - head_yaw_joint
+        - head_roll_joint
+        - r_hip_yaw_joint
+        - r_hip_roll_joint
+        - r_hip_pitch_joint
+        - r_calf_joint
+        - r_ankle_joint
+        actuator_names:
+        - l_hip_yaw_joint
+        - l_hip_roll_joint
+        - l_hip_pitch_joint
+        - l_calf_joint
+        - l_ankle_joint
+        - neck_pitch_joint
+        - head_pitch_joint
+        - head_yaw_joint
+        - head_roll_joint
+        - r_hip_yaw_joint
+        - r_hip_roll_joint
+        - r_hip_pitch_joint
+        - r_calf_joint
+        - r_ankle_joint
+  sim_dt: 0.002
+  ctrl_dt: 0.02
+  max_episode_seconds: 6.0
+  observations:
+    policy:
+      enable_corruption: false
+      terms:
+        base_ang_vel:
+          func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckImuMisaligned
+          params:
+            sensor_name: gyro
+            mode: ang_vel
+            max_angle_deg: 3.0
+          noise:
+            _target_: unilab.managers._noise.UniformNoiseCfg
+            n_min: -0.03
+            n_max: 0.03
+            operation: add
+        projected_gravity:
+          func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollBodyGravity
+          params:
+            sensor_name: upvector
+            mode: gravity
+            max_angle_deg: 6.0
+          noise:
+            _target_: unilab.managers._noise.UniformNoiseCfg
+            n_min: -0.05
+            n_max: 0.05
+            operation: add
+        joint_pos:
+          func: unilab.envs.mdp.joint_pos_rel
+          params:
+            biased: true
+            asset_cfg:
+              _target_: SceneEntityCfg
+              name: robot
+              joint_names:
+              - l_hip_yaw_joint
+              - l_hip_roll_joint
+              - l_hip_pitch_joint
+              - l_calf_joint
+              - neck_pitch_joint
+              - head_pitch_joint
+              - head_yaw_joint
+              - head_roll_joint
+              - r_hip_yaw_joint
+              - r_hip_roll_joint
+              - r_hip_pitch_joint
+              - r_calf_joint
+          noise:
+            _target_: unilab.managers._noise.UniformNoiseCfg
+            n_min: -0.01
+            n_max: 0.01
+            operation: add
+        joint_vel:
+          func: unilab.envs.mdp.joint_vel_rel
+          noise:
+            _target_: unilab.managers._noise.UniformNoiseCfg
+            n_min: -0.5
+            n_max: 0.5
+            operation: add
+        actions:
+          func: unilab.envs.mdp.last_action
+        command_twist:
+          func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollPhaseObs
+          params:
+            command_name: twist
+            slice_start: 0
+            slice_end: 3
+        command_head_pose:
+          func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollPhaseObs
+          params:
+            command_name: head_pose
+            slice_start: 3
+            slice_end: 7
+        command_body_pose:
+          func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollPhaseObs
+          params:
+            command_name: body_pose
+            slice_start: 7
+            slice_end: 13
+    critic:
+      terms:
+        base_ang_vel:
+          func: unilab.envs.mdp.builtin_sensor
+          params:
+            sensor_name: gyro
+            entity_name: robot
+        projected_gravity:
+          func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollBodyGravity
+          params:
+            sensor_name: upvector
+            entity_name: robot
+        joint_pos:
+          func: unilab.envs.mdp.joint_pos_rel
+          params:
+            asset_cfg:
+              _target_: SceneEntityCfg
+              name: robot
+              joint_names:
+              - l_hip_yaw_joint
+              - l_hip_roll_joint
+              - l_hip_pitch_joint
+              - l_calf_joint
+              - neck_pitch_joint
+              - head_pitch_joint
+              - head_yaw_joint
+              - head_roll_joint
+              - r_hip_yaw_joint
+              - r_hip_roll_joint
+              - r_hip_pitch_joint
+              - r_calf_joint
+        joint_vel:
+          func: unilab.envs.mdp.joint_vel_rel
+        actions:
+          func: unilab.envs.mdp.last_action
+        command_twist:
+          func: unilab.envs.mdp.generated_commands
+          params:
+            command_name: twist
+        command_head_pose:
+          func: unilab.envs.mdp.generated_commands
+          params:
+            command_name: head_pose
+        command_body_pose:
+          func: unilab.envs.mdp.generated_commands
+          params:
+            command_name: body_pose
+        base_lin_vel:
+          func: unilab.envs.mdp.builtin_sensor
+          params:
+            sensor_name: local_linvel
+            entity_name: robot
+  actions:
+    joint_pos:
+      _target_: unilab.envs.mdp.JointPositionActionCfg
+      entity_name: robot
+      actuator_names:
+      - l_hip_yaw_joint
+      - l_hip_roll_joint
+      - l_hip_pitch_joint
+      - l_calf_joint
+      - neck_pitch_joint
+      - head_pitch_joint
+      - head_yaw_joint
+      - head_roll_joint
+      - r_hip_yaw_joint
+      - r_hip_roll_joint
+      - r_hip_pitch_joint
+      - r_calf_joint
+      preserve_order: true
+      scale: 0.5
+      use_default_offset: true
+      delay_min_lag: 0
+      delay_max_lag: 0
+    wheel_vel:
+      _target_: unilab.envs.mdp.JointVelocityActionCfg
+      entity_name: robot
+      actuator_names:
+      - l_ankle_joint
+      - r_ankle_joint
+      preserve_order: true
+      scale: 20.0
+      use_default_offset: true
+  commands:
+    twist:
+      _target_: unilab.envs.mdp.UniformVelocityCommandCfg
+      entity_name: robot
+      resampling_time_range:
+      - 5.0
+      - 10.0
+      heading_command: false
+      heading_control_stiffness: 0.5
+      rel_standing_envs: 0.0
+      rel_heading_envs: 0.0
+      rel_world_envs: 0.0
+      rel_forward_envs: 0.0
+      ranges:
+        lin_vel_x:
+        - 0.0
+        - 0.0
+        lin_vel_y:
+        - 0.0
+        - 0.0
+        ang_vel_z:
+        - 0.0
+        - 0.0
+    head_pose:
+      _target_: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckPoseCommandCfg
+      resampling_time_range:
+      - 4.0
+      - 8.0
+      ranges:
+      - - 0.0
+        - 0.0
+      - - 0.0
+        - 0.0
+      - - 0.0
+        - 0.0
+      - - 0.0
+        - 0.0
+    body_pose:
+      _target_: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckPoseCommandCfg
+      resampling_time_range:
+      - 4.0
+      - 8.0
+      ranges:
+      - - 0.0
+        - 0.0
+      - - 0.0
+        - 0.0
+      - - 0.0
+        - 0.0
+      - - 0.0
+        - 0.0
+      - - 0.0
+        - 0.0
+      - - 0.0
+        - 0.0
+    roll_phase:
+      _target_: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollHatCommandCfg
+      resampling_time_range:
+      - 1000.0
+      - 1000.0
+      total_steps: 120.0
+  curriculum:
+    push_range:
+      func: unilab.envs.mdp.event_curriculum
+      params:
+        event_name: push_robot
+        stages:
+        - step: 0
+          params:
+            velocity_range:
+              x:
+              - 0.0
+              - 0.0
+              'y':
+              - 0.0
+              - 0.0
+              z:
+              - 0.0
+              - 0.0
+              roll:
+              - 0.0
+              - 0.0
+              pitch:
+              - 0.0
+              - 0.0
+              yaw:
+              - 0.0
+              - 0.0
+  events:
+    reset_scene_to_default:
+      func: unilab.envs.mdp.reset_scene_to_default
+      mode: reset
+    reset_root_state_uniform:
+      func: unilab.envs.mdp.reset_root_state_uniform
+      mode: reset
+      params:
+        pose_range:
+          x:
+          - 0.0
+          - 0.0
+          'y':
+          - 0.0
+          - 0.0
+          z:
+          - 0.0
+          - 0.0
+          roll:
+          - 0.0
+          - 0.0
+          pitch:
+          - 0.0
+          - 0.0
+          yaw:
+          - 0.0
+          - 0.0
+        velocity_range:
+          x:
+          - 0.0
+          - 0.0
+          'y':
+          - 0.0
+          - 0.0
+          z:
+          - 0.0
+          - 0.0
+          roll:
+          - 0.0
+          - 0.0
+          pitch:
+          - 0.0
+          - 0.0
+          yaw:
+          - 0.0
+          - 0.0
+    pd_gains:
+      func: unilab.envs.mdp.pd_gains
+      mode: reset
+      params:
+        kp_range:
+        - 1.0
+        - 1.0
+        kd_range:
+        - 1.0
+        - 1.0
+        operation: scale
+    roller_friction:
+      func: unilab.envs.mdp.geom_friction
+      mode: reset
+      params:
+        asset_cfg:
+          _target_: SceneEntityCfg
+          name: robot
+          geom_names:
+          - l_roller_front_geom
+          - l_roller_back_geom
+          - r_roller_front_geom
+          - r_roller_back_geom
+        ranges:
+          0:
+          - 1.0
+          - 1.0
+        operation: abs
+    joint_armature:
+      func: unilab.envs.mdp.dof_armature
+      mode: reset
+      params:
+        ranges:
+          0:
+          - 0.01
+          - 0.01
+        operation: abs
+    base_mass:
+      func: unilab.envs.mdp.randomize_body_mass_inertia
+      mode: reset
+      params:
+        asset_cfg:
+          _target_: SceneEntityCfg
+          name: robot
+          body_names:
+          - base_link
+        scale_range:
+        - 1.0
+        - 1.0
+    base_com:
+      func: unilab.envs.mdp.randomize_rigid_body_com
+      mode: reset
+      params:
+        asset_cfg:
+          _target_: SceneEntityCfg
+          name: robot
+          body_names:
+          - base_link
+        com_range:
+          x:
+          - 0
+          - 0
+          'y':
+          - 0
+          - 0
+          z:
+          - 0
+          - 0
+    head_com:
+      func: unilab.envs.mdp.randomize_rigid_body_com
+      mode: reset
+      params:
+        asset_cfg:
+          _target_: SceneEntityCfg
+          name: robot
+          body_names:
+          - head_roll_link
+        com_range:
+          x:
+          - 0
+          - 0
+          'y':
+          - 0
+          - 0
+          z:
+          - 0
+          - 0
+    joint_frictionloss:
+      func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckJointFriction
+      mode: reset
+      params:
+        asset_cfg:
+          _target_: SceneEntityCfg
+          name: robot
+        field: frictionloss
+        distribution: uniform
+        ranges:
+          l_ankle_joint|r_ankle_joint:
+          - 0.003
+          - 0.003
+          ? l_hip_yaw_joint|l_hip_roll_joint|l_hip_pitch_joint|l_calf_joint|neck_pitch_joint|head_pitch_joint|head_yaw_joint|head_roll_joint|r_hip_yaw_joint|r_hip_roll_joint|r_hip_pitch_joint|r_calf_joint
+          : - 0.02
+            - 0.02
+    joint_damping:
+      func: unilab.tasks.locomotion.cyberduck.manager_terms.CyberDuckJointFriction
+      mode: reset
+      params:
+        asset_cfg:
+          _target_: SceneEntityCfg
+          name: robot
+        field: damping
+        distribution: uniform
+        ranges:
+          l_ankle_joint|r_ankle_joint:
+          - 0.003
+          - 0.003
+          ? l_hip_yaw_joint|l_hip_roll_joint|l_hip_pitch_joint|l_calf_joint|neck_pitch_joint|head_pitch_joint|head_yaw_joint|head_roll_joint|r_hip_yaw_joint|r_hip_roll_joint|r_hip_pitch_joint|r_calf_joint
+          : - 0.05
+            - 0.05
+    gravity:
+      func: unilab.envs.mdp.randomize_physics_scene_gravity
+      mode: reset
+      params:
+        gravity_distribution_params:
+        - - 0
+          - 0
+          - -9.81
+        - - 0
+          - 0
+          - -9.81
+        operation: abs
+    encoder_bias:
+      func: unilab.envs.mdp.randomize_encoder_bias
+      mode: reset
+      params:
+        asset_cfg:
+          _target_: SceneEntityCfg
+          name: robot
+        bias_range:
+        - 0
+        - 0
+    push_robot:
+      func: unilab.envs.mdp.push_by_setting_velocity
+      mode: interval
+      interval_range_s:
+      - 4.0
+      - 8.0
+      params:
+        velocity_range:
+          x:
+          - 0.0
+          - 0.0
+          'y':
+          - 0.0
+          - 0.0
+          z:
+          - 0.0
+          - 0.0
+          roll:
+          - 0.0
+          - 0.0
+          pitch:
+          - 0.0
+          - 0.0
+          yaw:
+          - 0.0
+          - 0.0
+    roll_reset:
+      func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollReset
+      mode: reset
+      params:
+        standing_prob: 1.0
+        midroll_prob: 0.0
+        standing_tilt_max: 0.0
+        standing_pitch_forward_max: 0.0
+        standing_pitch_back_max: 0.0
+        standing_omega_range:
+        - 0
+        - 0
+        roll_limit: 0.0
+        forward_vel_range:
+        - 0
+        - 0
+        joint_noise_std: 0.0
+        standing_tuck_factor_range:
+        - 0.0
+        - 0.0
+        tuck_factor_range:
+        - 0.0
+        - 0.0
+        midroll_pitch_min: 0.872664626
+        midroll_pitch_max: 5.934119457
+        midroll_omega_range:
+        - 0.0
+        - 3.0
+        tuck_overrides:
+          l_hip_pitch_joint: 1.45
+          l_calf_joint: -1.4
+          r_hip_pitch_joint: 1.45
+          r_calf_joint: -1.4
+          neck_pitch_joint: -0.6
+          head_pitch_joint: 1.1
+        ground_clearance: 0.003
+        midroll_z_range:
+        - 0.1
+        - 0.3
+        standing_z_range:
+        - 0.2
+        - 0.24
+        handoff_snapshot_file: logs/rsl_rl_ppo/CyberDuckRollFlat/roll_repro/soupv2_snapshots_fixed.npz
+        handoff_prob: 0.5
+        handoff_position_noise: 0.01
+        handoff_velocity_noise: 0.03
+        handoff_joint_pos_noise: 0.02
+        handoff_joint_vel_noise: 0.2
+  terminations:
+    time_out:
+      func: unilab.envs.mdp.time_out
+      time_out: true
+    bad_orientation: null
+    root_height: null
+    nan_state:
+      func: unilab.envs.mdp.nan_detection
+      time_out: false
+  policy_observation_group: policy
+  critic_observation_group: critic
+interactive:
+  action_mode: zero
+  policy_obs_mode: auto
+  sim2sim: true
+  show_target_bodies: false
+  show_reward_debug: false
+  target_show_axes: false
+  target_body_names: ''
+  target_max_bodies: 0
+  target_marker_radius: 0.02
+  target_axis_length: 0.08
+  target_marker_alpha: 0.75
+  reward_debug_show_velocity: false
+  reward_debug_lin_vel_scale: 0.08
+  reward_debug_ang_vel_scale: 0.05
+  reward_debug_show_connectors: false
+  reward_debug_show_global_anchor: false
+  camera_follow_body: true
+  camera_focus_body_name: ''
+  camera_height_offset: 0.15
+  camera_distance: null
+  camera_elevation: null
+  camera_azimuth: null
+  use_env_visual_model: true
+  speed: 1.0
+  start_paused: false
+  keyboard: false
+  keyboard_step_lin: 0.1
+  keyboard_step_ang: 0.2
+viser:
+  port: 8080
+  env_idx: 0
+  display_mode: all
+  max_envs: 16
+reward:
+  tracking_lin_vel:
+    func: unilab.envs.mdp.track_linear_velocity
+    weight: 0.0
+    params:
+      std: 0.25
+      command_name: twist
+  tracking_ang_vel:
+    func: unilab.envs.mdp.track_angular_velocity
+    weight: 0.0
+    params:
+      std: 0.2
+      command_name: twist
+  upright:
+    func: unilab.envs.mdp.upright
+    weight: 0.0
+    params:
+      std: 0.15
+      asset_cfg:
+        _target_: SceneEntityCfg
+        name: robot
+        body_names:
+        - base_link
+  posture:
+    func: unilab.envs.mdp.posture
+    weight: 0.0
+    params:
+      asset_cfg:
+        _target_: SceneEntityCfg
+        name: robot
+        joint_names:
+        - l_hip_yaw_joint
+        - l_hip_roll_joint
+        - l_hip_pitch_joint
+        - l_calf_joint
+        - neck_pitch_joint
+        - head_pitch_joint
+        - head_yaw_joint
+        - head_roll_joint
+        - r_hip_yaw_joint
+        - r_hip_roll_joint
+        - r_hip_pitch_joint
+        - r_calf_joint
+      std:
+        l_hip_yaw_joint|r_hip_yaw_joint: 0.1
+        l_hip_roll_joint|r_hip_roll_joint: 0.06
+        l_hip_pitch_joint|r_hip_pitch_joint: 0.15
+        l_calf_joint|r_calf_joint: 0.15
+        neck_pitch_joint: 0.2
+        head_pitch_joint: 0.2
+        head_yaw_joint: 0.2
+        head_roll_joint: 0.1
+  base_height:
+    func: unilab.tasks.locomotion.common.manager_terms.base_height_l2
+    weight: 0.0
+    params:
+      target_height: 0.2196
+  action_rate:
+    func: unilab.envs.mdp.action_rate_l2
+    weight: 0.0
+  joint_vel:
+    func: unilab.envs.mdp.joint_vel_l2
+    weight: 0.0
+  alive:
+    func: unilab.envs.mdp.is_alive
+    weight: 0.0
+  roulade_progress:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollProgress
+    weight: 0.0
+    params:
+      target_angle: 6.283185307179586
+      max_paid_rate: 5.0
+  roulade_progress_boost:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollProgressBoost
+    weight: 0.0
+    params:
+      target_angle: 6.283185307179586
+      max_paid_rate: 5.0
+      boost_lo: 2.0943951024
+  roulade_overspeed:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollOverspeedPenalty
+    weight: 0.0
+    params:
+      omega_max: 7.0
+  roulade_head_pivot:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollHeadPivot
+    weight: 0.0
+    params:
+      angle_lo: 0.5235987756
+      angle_hi: 4.1887902048
+      rate_norm: 2.0
+  roulade_head_tuck:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollHeadTuck
+    weight: 0.0
+    params:
+      angle_lo: 0.5235987756
+      angle_hi: 3.4906585039
+      rate_norm: 2.0
+  roulade_head_action:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollHeadActionPenalty
+    weight: 0.0
+    params:
+      angle_lo: 0.3490658504
+      angle_hi: 3.4906585039
+  roulade_wheel_assist:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollWheelAssist
+    weight: 0.0
+    params:
+      angle_lo: 1.9198621772
+      angle_hi: 5.934119457
+      target_action: 1.5
+      asym_weight: 1.0
+      sigma: 1.5
+      rate_norm: 0.2
+  roulade_head_contact_after_roll:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollHeadContactAfterRoll
+    weight: 0.0
+    params:
+      gate_lo: 5.235987756
+      gate_hi: 5.7595865316
+  roulade_wheel_contact_after_roll:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollWheelContactAfterRoll
+    weight: 0.0
+    params:
+      gate_lo: 5.235987756
+      gate_hi: 5.7595865316
+  roulade_landing_composite:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollLandingComposite
+    weight: 0.0
+    params:
+      target_height: 0.2196
+      height_std: 0.04
+      upright_std: 0.4
+      pose_std: 0.4
+      gate_lo: 4.5378560552
+      gate_hi: 5.7595865316
+  roulade_upright_after_roll:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollUprightAfterRoll
+    weight: 0.0
+    params:
+      gate_lo: 4.5378560552
+      gate_hi: 5.7595865316
+  roulade_height_after_roll:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollHeightAfterRoll
+    weight: 0.0
+    params:
+      target_height: 0.2196
+      std: 0.05
+      gate_lo: 5.235987756
+      gate_hi: 5.7595865316
+  roulade_landing_sharp:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollLandingSharp
+    weight: 0.0
+    params:
+      target_height: 0.2196
+      height_std: 0.015
+      upright_std: 0.3
+      gate_lo: 4.5378560552
+      gate_hi: 5.7595865316
+  roulade_stand_tax:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollStandTax
+    weight: 0.0
+    params:
+      target_height: 0.2196
+      gate_lo: 4.5378560552
+      gate_hi: 5.7595865316
+  roulade_rise_velocity:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollRiseVelocity
+    weight: 0.0
+    params:
+      max_height: 0.2296
+      gate_lo: 3.141592653589793
+      gate_hi: 4.5378560552
+  roulade_sagittal:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollSagittalPenalty
+    weight: 0.0
+  roulade_alignment:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollAlignmentPenalty
+    weight: 0.0
+  roulade_lateral_vel:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollLateralVelocityPenalty
+    weight: 0.0
+  roulade_flatness:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollFlatnessPenalty
+    weight: 0.0
+  arrival_damping:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollArrivalDamping
+    weight: 0.0
+    params:
+      height_low: 0.19
+      height_high: 0.21
+      tilt_full_deg: 20.0
+      tilt_zero_deg: 45.0
+  gentle_landing:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollVerticalAccelPenalty
+    weight: 0.0
+  roulade_action_reference:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollActionReferenceReward
+    weight: 0.0
+    params:
+      action_table_path: /Users/xiaoq/Library/Mobile Documents/com~apple~CloudDocs/CodeBase/UniLab/deploy/cyberduck_roll_v6/roll_actions_120x14.npy
+  roulade_reference:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollReferenceReward
+    weight: 0.0
+    params:
+      reference_path: /Users/xiaoq/Library/Mobile Documents/com~apple~CloudDocs/CodeBase/UniLab/deploy/cyberduck_roll_v6/roll_v6_reference.npz
+      sigma_g: 0.25
+      sigma_pose: 0.35
+      sigma_gyro: 2.0
+      sigma_action: 0.6
+      w_g: 0.3
+      w_pose: 0.3
+      w_gyro: 0.2
+      w_action: 0.2
+      sigma_progress: 0.6
+  roulade_head_pivot_quality:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollHeadPivotQuality
+    weight: 0.0
+    params:
+      angle_lo: 0.6108652382
+      angle_hi: 2.4434609528
+      min_root_z: 0.11
+      head_bonus: 0.0
+  roulade_pose_after_roll:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollPoseAfterRoll
+    weight: 0.0
+    params:
+      gate_lo: 5.235987756
+      gate_hi: 5.7595865316
+      pose_std: 0.22
+  roulade_settle_after_roll:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollSettleAfterRoll
+    weight: 0.0
+    params:
+      gate_lo: 5.235987756
+      gate_hi: 5.7595865316
+  roulade_planar_speed_after_roll:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollPlanarSpeedAfterRoll
+    weight: 0.0
+    params:
+      gate_lo: 5.235987756
+      gate_hi: 5.7595865316
+  roulade_support:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollSupportReward
+    weight: 0.0
+  roulade_stand_goal:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollStandGoalReward
+    weight: 0.0
+    params:
+      gate_lo: 5.7595865316
+      gate_hi: 5.934119457
+      target_height: 0.2196
+      min_height: 0.09
+      pose_std: 0.24
+  roulade_nonwheel_contact:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollNonWheelContactPenalty
+    weight: 0.0
+    params:
+      gate_lo: 5.235987756
+      gate_hi: 5.7595865316
+  roulade_policy_anchor:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollPolicyAnchorReward
+    weight: 0.0
+    params:
+      checkpoint_path: /Users/xiaoq/Library/Mobile Documents/com~apple~CloudDocs/CodeBase/UniLab/logs/rsl_rl_ppo/CyberDuckRollFlat/2026-12-19_12-50-20_mujoco/model_7600.pt
+      gate_lo: 5.7595865316
+      gate_hi: 5.934119457
+  roulade_recovery_action:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollRecoveryActionReward
+    weight: 0.0
+    params:
+      checkpoint_path: /Users/xiaoq/Library/Mobile Documents/com~apple~CloudDocs/CodeBase/cyberduck/models/standup/recovery_model_18000.pt
+      gate_lo: 5.235987756
+      gate_hi: 5.7595865316
+  roulade_yaw_spin:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollYawSpinPenalty
+    weight: 0.0
+  roulade_post_completion_action:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollPostCompletionActionPenalty
+    weight: -100.0
+    params:
+      gate_lo: 5.7595865316
+      gate_hi: 5.934119457
+      delay_steps: 45
+  roulade_hybrid_teacher:
+    func: unilab.tasks.locomotion.cyberduck.roll_terms.CyberDuckRollHybridTeacherAnchorReward
+    weight: 200.0
+    params:
+      checkpoint_path_early: logs/rsl_rl_ppo/CyberDuckRollFlat/roll_repro/soup_0p7.pt
+      checkpoint_path_main: logs/rsl_rl_ppo/CyberDuckRollFlat/2026-12-19_12-50-20_mujoco/model_7600.pt
+      checkpoint_path_rec: logs/rsl_rl_ppo/CyberDuckRollFlat/2026-12-19_15-55-19_mujoco/model_100.pt
+      t1_steps: 32.0
+      t2_steps: 82.0
+      roll_only: false
+play_profile:
+  enabled: true
+  env:
+    render_spacing: 2.0

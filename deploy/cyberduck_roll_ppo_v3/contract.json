@@ -1,0 +1,196 @@
+{
+  "model": "cyberduck_roll_ppo_v3",
+  "task": "CyberDuckRollFlat",
+  "checkpoint": {
+    "early_roll_branch": "model soup 0.3*PPO_v1(model_7250) + 0.7*PPO_v2(model_7600): policy_early_soup_ppo.pt",
+    "main_roll_branch": "2026-12-19_12-50-20_mujoco/model_7600.pt: policy_main_roll_ppo.pt",
+    "recovery_branch": "2026-12-19_15-55-19_mujoco/model_100.pt (PPO action-only recovery fine-tune on soup+v2 handoff snapshots): policy_recovery_ppo.pt"
+  },
+  "description": "Phase-gated three-branch PPO mixture forward-roll policy v3: early roll uses a PPO-v1/v2 weight soup (0.3/0.7), main roll uses PPO v2 model_7600, and settled recovery uses a PPO-trained recovery branch (action-minimization continuation on soup+v2 post-roll snapshots). All branches are PPO-derived closed-loop neural state-feedback policies; there is no open-loop action table and no supervised distillation. The branch gate is computed inside ONNX from the 13-D hat phase command in obs: step_est = sum(phase*linspace(0,1,13))*120; step<32 early, <82 main, else recovery. This is a PPO expert mixture policy, not a single monolithic 4-layer MLP.",
+  "onnx": {
+    "files": [
+      "policy.onnx",
+      "policy.onnx.data"
+    ],
+    "inputs": {
+      "obs": [
+        1,
+        59
+      ]
+    },
+    "outputs": {
+      "action": [
+        1,
+        14
+      ]
+    },
+    "opset": 18,
+    "parity_max_abs_diff_vs_torch": 1.1444091796875e-05
+  },
+  "training": {
+    "method": "phase-gated mixture of PPO-trained MLP policies (no BC/distillation/open-loop table)",
+    "gate": {
+      "step_est": "sum(obs[46:59]*linspace(0,1,13))*120",
+      "early_lt": 32.0,
+      "main_lt": 82.0,
+      "note": "hat phase command encodes episode step 0..120; after step120 slot12 saturates and routed to recovery branch"
+    },
+    "branches": {
+      "early_roll": {
+        "type": "weight soup of PPO checkpoints v1 model_7250 and v2 model_7600",
+        "coefficients": {
+          "v1": 0.3,
+          "v2": 0.7
+        }
+      },
+      "main_roll": {
+        "type": "PPO checkpoint v2 model_7600",
+        "iterations": 20000,
+        "num_envs": 512,
+        "steps_per_env": 24,
+        "domain_randomization": {
+          "pd_gains": [
+            0.9,
+            1.1
+          ],
+          "roller_friction": [
+            0.75,
+            1.25
+          ],
+          "joint_armature": [
+            0.008,
+            0.012
+          ],
+          "base_mass_scale": [
+            0.92,
+            1.08
+          ],
+          "base_com_xyz_m": [
+            -0.008,
+            0.008
+          ],
+          "head_com_xyz_m": [
+            -0.004,
+            0.004
+          ],
+          "gravity_z": [
+            -9.91,
+            -9.71
+          ],
+          "encoder_bias": [
+            -0.01,
+            0.01
+          ],
+          "joint_frictionloss_small_joints": [
+            0.008,
+            0.035
+          ],
+          "joint_damping_small_joints": [
+            0.025,
+            0.075
+          ],
+          "spawn_tilt_rad": 0.03,
+          "spawn_roll_rad": 0.03,
+          "spawn_joint_noise_std": 0.02,
+          "spawn_forward_vel_mps": [
+            -0.03,
+            0.03
+          ],
+          "spawn_omega_rad_s": [
+            -0.1,
+            0.1
+          ],
+          "action_delay_substeps": [
+            0,
+            2
+          ],
+          "imu_misalignment_deg": 3.0,
+          "observation_corruption": true
+        }
+      },
+      "recovery": {
+        "type": "PPO action-minimization continuation on soup+v2 handoff snapshots",
+        "iterations": 199,
+        "num_envs": 512,
+        "steps_per_env": 24,
+        "learning_rate": 0.0001,
+        "gamma": 0.0,
+        "lam": 0.0,
+        "value_loss_coef": 1.0,
+        "reward": "roulade_post_completion_action RMS penalty weight -100",
+        "run_config_snapshot": "train_run_config_recovery.json"
+      }
+    },
+    "run_config_snapshot": "train_run_config.json"
+  },
+  "observation_59": {
+    "0:3": "base_ang_vel body frame",
+    "3:6": "projected gravity body frame ([0,0,-1] upright)",
+    "6:18": "joint_pos(12)-HOME",
+    "18:32": "joint_vel(14) entity joint order",
+    "32:46": "last_action(14) previous raw action",
+    "46:59": "13-D hat phase command: u=clamp(step/120,0,1), centers=linspace(0,1,13), clip(1-abs(u-centers)/(1/12),0,1)"
+  },
+  "action_14": {
+    "joint_pos_12": "target=HOME+0.5*action",
+    "wheel_vel_2": "[l_ankle,r_ankle]; target=20*action rad/s"
+  },
+  "validation_nominal": {
+    "protocol": "CyberDuckRollFlat nominal MuJoCo, upright HOME, random spawn yaw, no DR/delay/noise, 295 steps, 16 envs x seeds 1/2/3 (hybrid ONNX/torch closed loop)",
+    "hybrid_v3_soup_v2_recovery": {
+      "strict_roll_ok": 1.0,
+      "aligned_theta_max_deg": 381.0,
+      "min_align": 0.96,
+      "min_up_z": -1.0,
+      "head_top_contact_steps_35_140": 8.9,
+      "forbidden_torso_contacts_20_130": 0.0,
+      "root_lt_0.11m_steps_20_130": 0.0,
+      "support_fraction": 0.93,
+      "final_height_m": 0.217,
+      "final_up_z": 1.0,
+      "final_four_wheel_contact": 1.0,
+      "final_pose_mse": 0.0002,
+      "max_yaw_drift_deg": 14.5,
+      "roll_alignment_vs_v2": "min_align 0.92->0.96, max_yaw_drift ~19-20deg->14-15deg",
+      "seeds": "1/2/3 strict ok=1.00 each"
+    },
+    "v2_model_7600": {
+      "strict_roll_ok": 1.0,
+      "aligned_theta_max_deg": 380.0,
+      "min_align": 0.92,
+      "min_up_z": -1.0,
+      "head_top_contact_steps_35_140": 8.7,
+      "forbidden_torso_contacts_20_130": 0.0,
+      "root_lt_0.11m_steps_20_130": 0.0,
+      "support_fraction": 0.92,
+      "final_height_m": 0.185,
+      "final_up_z": 0.94,
+      "final_four_wheel_contact": 0.78,
+      "final_pose_mse": 0.063,
+      "max_joint_velocity_rad_s": 38.8,
+      "max_action_step_jump": 1.32
+    },
+    "v1_model_7250": {
+      "strict_roll_ok": 1.0,
+      "aligned_theta_max_deg": 335.0,
+      "min_align": 0.98,
+      "min_up_z": -1.0,
+      "head_top_contact_steps_35_140": 10.0,
+      "forbidden_torso_contacts_20_130": 0.0,
+      "root_lt_0.11m_steps_20_130": 0.0,
+      "support_fraction": 0.96,
+      "final_height_m": 0.112,
+      "final_up_z": 0.33,
+      "final_four_wheel_contact": 0.5,
+      "final_pose_mse": 0.0456,
+      "max_joint_velocity_rad_s": 39.1,
+      "max_action_step_jump": 1.22
+    }
+  },
+  "limitations": [
+    "This v3 artifact is a phase-gated mixture of three PPO-derived branches, not a single end-to-end monolithic MLP PPO checkpoint. Joint end-to-end PPO training of one MLP to simultaneously preserve the chaotic roll trajectory and learn the folded-state HOME recovery did not converge within the tested budget.",
+    "The early branch is a weight-space model soup (0.3*v1 + 0.7*v2) of two PPO checkpoints; the main branch is PPO v2 model_7600; the recovery branch is PPO-trained on soup+v2 post-roll snapshots. No supervised distillation or open-loop action table is used, but the phase gate itself is a fixed function of the hat phase command.",
+    "Landing now reaches four-wheel HOME in nominal simulation (h~0.217 m, up_z=1.00, wheels=1.00, pose MSE 2e-4) with strict roll success 1.00 and reduced left-drift yaw error (~14.5 deg vs ~19-20 deg for v2); still nominal MuJoCo only, hardware deployment not validated.",
+    "The deploy runner clips raw actions to [-10,10]; evaluation/training policies were not action-clipped and raw roll actions can exceed 6."
+  ]
+}

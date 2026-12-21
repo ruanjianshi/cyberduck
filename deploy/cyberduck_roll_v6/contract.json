@@ -1,0 +1,100 @@
+{
+  "model": "cyberduck_roll_v6",
+  "task": "CyberDuckRollFlat",
+  "description": "Forward roll v6: true head-top-pivot continuous forward roll with smoothed stage transitions. Causal smooth transitions between stage actions reduce max action jump 8.84->2.88 and start jump 6.0->1.56 (dda .72->.266) while preserving head-top contact during the early 35-140 deg window, zero forbidden torso contacts, zero low-root steps, full inversion and four-wheel HOME landing. 120-step action table, zero action after 120.",
+  "source": {
+    "roll_actions_table": "models/roll/roll_actions_120x14.npy",
+    "schedule": "step<120: table[step]; step>=120: zero action (HOME)"
+  },
+  "onnx": {
+    "files": [
+      "policy.onnx",
+      "policy.onnx.data"
+    ],
+    "inputs": {
+      "obs": [
+        1,
+        59
+      ]
+    },
+    "outputs": {
+      "actions": [
+        1,
+        14
+      ]
+    },
+    "opset": 18,
+    "parity_max_abs_diff_vs_torch": 0.0
+  },
+  "observation_59": {
+    "0:3": "base_ang_vel body frame",
+    "3:6": "projected gravity body frame upright=[0,0,-1]",
+    "6:18": "joint_pos(12)-HOME",
+    "18:32": "joint_vel(14)",
+    "32:46": "last_action(14) previous raw action",
+    "46:59": "runner writes obs[46]=control step index (50 Hz); rest 0"
+  },
+  "action_14": {
+    "joint_pos_12": "[l_hip_yaw,l_hip_roll,l_hip_pitch,l_calf,neck_pitch,head_pitch,head_yaw,head_roll,r_hip_yaw,r_hip_roll,r_hip_pitch,r_calf]; target=HOME+0.5*action",
+    "wheel_vel_2": "[l_ankle,r_ankle]; target=20*action rad/s",
+    "HOME": {
+      "l_hip_yaw": 0.0,
+      "l_hip_roll": 0.0,
+      "l_hip_pitch": 1.134464,
+      "l_calf": -1.151917,
+      "neck_pitch": -1.521229,
+      "head_pitch": 1.451416,
+      "head_yaw": 0.0,
+      "head_roll": 0.0,
+      "r_hip_yaw": 0.0,
+      "r_hip_roll": 0.0,
+      "r_hip_pitch": 1.134464,
+      "r_calf": -1.151917
+    }
+  },
+  "validation": {
+    "protocol": "CyberDuckRollFlat nominal MuJoCo, upright HOME start, no DR/delay/noise, 295 steps x 32 envs x 4 seeds (1,2,777,20261216), exported ONNX closed loop",
+    "all_seeds": {
+      "true_head_pivot_roll_success": 1.0,
+      "aligned_theta_max_deg": 362.0,
+      "min_align": 0.9,
+      "min_body_up_z": -1.0,
+      "head_top_contact_steps_35_140deg": 7.0,
+      "forbidden_torso_contacts_20_130deg": 0.0,
+      "root_lt_0.11m_steps_20_130deg": 0.0,
+      "ground_support_fraction_0_120": 0.92,
+      "final_height_m": 0.219,
+      "final_up_z": 1.0,
+      "final_four_wheel_contact": 1.0,
+      "final_pose_mse": 0.0002
+    },
+    "smoothness_audit_v5_to_v6": {
+      "max_action_step_jump": [
+        8.84,
+        2.88
+      ],
+      "start_action_jump": [
+        6.0,
+        1.56
+      ],
+      "action_accel_rms": [
+        0.72,
+        0.266
+      ],
+      "mean_action_step": [
+        0.07,
+        0.065
+      ],
+      "max_joint_velocity_rad_s": [
+        34.6,
+        39.1
+      ],
+      "note": "remaining largest jumps: boundary at step1 2.88, steps9-10 ~2.15, step47-49 ~1.74; align 0.90 vs 0.99 and peak joint velocity slightly up 39.1 vs 34.6."
+    }
+  },
+  "limitations": [
+    "Open-loop 120-step action table; stage boundaries are smoothed but not fully continuous (max step jump 2.88, start jump 1.56).",
+    "Validated in nominal MuJoCo only; not hardware validated; clamp joint targets/wheel speeds and calibrate latency/timing-belt scale.",
+    "Sagittal roll; starts upright HOME; use standup package for fallen starts."
+  ]
+}

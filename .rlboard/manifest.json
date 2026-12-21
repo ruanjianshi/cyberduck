@@ -1,0 +1,40 @@
+{
+  "$schema": "./manifest.schema.json",
+  "schemaVersion": "1.0",
+  "projectName": "UniLab",
+  "robots": {
+    "g1": {
+      "name": "Unitree G1",
+      "kind": "humanoid",
+      "description": "人形机器人资产，用于平地运动与动作跟踪研究。"
+    },
+    "go2": {
+      "name": "Unitree Go2",
+      "kind": "quadruped",
+      "description": "四足机器人资产，用于速度指令和摇杆控制研究。"
+    }
+  },
+  "tasks": {
+    "g1_walk_flat": {
+      "name": "G1 平地行走",
+      "robotId": "g1",
+      "family": "locomotion",
+      "goal": "根据在线速度指令生成稳定、平滑且可控的平地步态。",
+      "status": "evidence"
+    },
+    "g1_motion_tracking": {
+      "name": "G1 动作跟踪",
+      "robotId": "g1",
+      "family": "motion_tracking",
+      "goal": "逐帧跟踪参考动作，同时保持动力学可执行性和稳定性。",
+      "status": "configured"
+    },
+    "go2_joystick_flat": {
+      "name": "Go2 摇杆平地控制",
+      "robotId": "go2",
+      "family": "locomotion",
+      "goal": "根据摇杆速度与转向指令实现稳定、响应及时的四足运动。",
+      "status": "configured"
+    }
+  }
+}

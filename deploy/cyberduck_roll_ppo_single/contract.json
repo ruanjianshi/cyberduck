@@ -1,0 +1,85 @@
+{
+  "model": "cyberduck_roll_ppo_single",
+  "task": "CyberDuckRollFlat",
+  "checkpoint": {
+    "source": "logs/rsl_rl_ppo/CyberDuckRollFlat/2026-12-19_18-16-49_mujoco/model_9999.pt",
+    "iterations": 9999,
+    "bundle": "policy_ppo.pt"
+  },
+  "description": "Single standard 4-layer MLP PPO policy (59->1024->512->256->14) trained by residual-block PPO fine-tuning: original PPO v2 subnetwork frozen, added residual blocks trained via PPO with hybrid-teacher action anchor + post-completion action penalty + handoff snapshots. No branch gate, no open-loop action table, no supervised distillation.",
+  "onnx": {
+    "files": [
+      "policy.onnx"
+    ],
+    "inputs": {
+      "obs": [
+        1,
+        59
+      ]
+    },
+    "outputs": {
+      "action": [
+        1,
+        14
+      ]
+    },
+    "opset": 18,
+    "parity_max_abs_diff_vs_torch": 7.62939453125e-06,
+    "obs_normalizer_std_eps": 0.01
+  },
+  "training": {
+    "method": "PPO residual-block fine-tuning of widened single MLP with frozen PPO v2 base subnetwork",
+    "hidden_dims": [
+      1024,
+      512,
+      256
+    ],
+    "actor_weights_frozen_old_blocks": "v2 subnetwork exactly preserved",
+    "learning_rate": 0.0001,
+    "gamma": 0.0,
+    "lam": 0.0,
+    "num_envs": 512,
+    "steps_per_env": 24,
+    "epochs": 10,
+    "minibatches": 8,
+    "action_std_fixed": 0.06,
+    "reward": {
+      "hybrid_teacher_anchor_weight": 200.0,
+      "post_completion_action_penalty_weight": -100.0
+    },
+    "handoff_snapshot_file": "/tmp/cyberduck_eval/soupv2_snapshots_fixed.npz",
+    "handoff_prob": 0.5
+  },
+  "metrics": {
+    "nominal_seeds_1_2_3": {
+      "ok": 1.0,
+      "maxth_deg": 383,
+      "align": 0.95,
+      "final_h_m": 0.217,
+      "final_upz": 1.0,
+      "final_wheels": 1.0,
+      "final_pose_mse": 0.0002
+    },
+    "sagittal_seed1": {
+      "max_lat_tilt_deg": 7.5,
+      "max_yaw_err_deg": 16.2,
+      "max_lat_disp_m": 0.042,
+      "max_fwd_disp_m": 0.441
+    },
+    "postroll_soupv2_snapshots_n64": {
+      "home_success": 0.98,
+      "h_m": 0.216,
+      "upz": 0.99,
+      "wheels": 0.99,
+      "pose_mse": 0.0002,
+      "action_abs_mean": 0.005
+    }
+  },
+  "usage": {
+    "runner": "cyberduck_roll_policy.py",
+    "action_clip": 10.0,
+    "control_dt_s": 0.02,
+    "obs_dim": 59,
+    "action_dim": 14
+  }
+}

@@ -1,0 +1,312 @@
+# @package _global_
+# HighTorque Mini Pi Plus SuperMimic task: analytic MDP and world-model contract.
+# Ported from Motphys/Uni-SuperMimic (Apache-2.0); robot = pi_plus (22 DoF:
+# 20 limb joints + head_yaw/head_pitch; wrists fixed),
+# reference motions = src/unilab/assets/motions/pi_plus/csv (117 clips, 30 Hz).
+#
+# 动作 / 观测契约（SuperMimic 是多段参考动作共用一个策略，不是离散技能切换）：
+#   action (22) = 全部 22 个关节的位置动作（顺序 = entities.robot.joint_names /
+#                 actuator_names，即 l 腿6 + l 臂4 + r 腿6 + r 臂4 + head_yaw +
+#                 head_pitch；手腕固定不参与）。没有单独的 scale /
+#                 actuator_names 字段：SuperMimicActionCfg 内部按
+#                 target = default_q(home keyframe) + xi[1:23] + alpha * action
+#                 构造位置目标，逐关节 alpha 来自 tasks/supermimic/robot.py 的
+#                 action_scale（0.25*effort/kp：腿 0.0625、踝 0.0833、臂 0.1667、
+#                 head 0.25*3Nm/10 = 0.075）。
+#   policy obs (72) = [gravity_b(3), base_ang_vel_b(3), joint_pos_rel(22),
+#                      joint_vel(22), last_action(22)]（history_length=10 帧由
+#                      learner 维护；YAML 的 observations.policy/future 只是
+#                      Manager 载体，learner 直接读 MDP 的观测/目标）
+#   goal (59 * goal_frames=10 = 590) = 未来 10 帧参考特征（当前参考朝向系下）：
+#                      root posΔ(3) + rot6d(6) + root 局部线/角速度(6) +
+#                      q(22) + qd*0.1(22)；框定“接下来该跟哪段动作”，因此不需要
+#                     离散 skill id。参考动作 CSV 的 head_yaw/head_pitch 补 0。
+#   context xi (26) = [摩擦缩放(1), 关节偏置(22), 基座 CoM 偏置(3)]
+#   参考动作混合方式：commands.motion.motion_files 的 117 段动作是一套动作库
+#   （AMP 35 + GMR LAFAN1 77 + BeyondMimic 5）；
+#   reset 时按 1 秒 bin 的回报 EMA 自适应采样 (clip, frame)，每个 env 跟踪自己的
+#   帧号 f（aux 张量），跑到 clip_end / 硬终止 / 500 步后重置并重新采样。奖励只有
+#   一个逐帧跟踪奖励（reward.tracking -> MDP.reward），不按技能分支。
+env:
+  seed: null
+  scene:
+    model_file: src/unilab/assets/robots/pi_plus/scene_flat.xml
+    default_keyframe_name: home
+    entities:
+      robot:
+        root_body_name: base_link
+        joint_names: &pi_plus_joints
+          - l_hip_pitch_joint
+          - l_hip_roll_joint
+          - l_thigh_joint
+          - l_calf_joint
+          - l_ankle_pitch_joint
+          - l_ankle_roll_joint
+          - l_shoulder_pitch_joint
+          - l_shoulder_roll_joint
+          - l_upper_arm_joint
+          - l_elbow_joint
+          - r_hip_pitch_joint
+          - r_hip_roll_joint
+          - r_thigh_joint
+          - r_calf_joint
+          - r_ankle_pitch_joint
+          - r_ankle_roll_joint
+          - r_shoulder_pitch_joint
+          - r_shoulder_roll_joint
+          - r_upper_arm_joint
+          - r_elbow_joint
+          - head_yaw_joint
+          - head_pitch_joint
+        actuator_names: *pi_plus_joints
+        body_names:
+          - base_link
+          - l_hip_roll_link
+          - l_calf_link
+          - l_ankle_roll_link
+          - r_hip_roll_link
+          - r_calf_link
+          - r_ankle_roll_link
+          - l_shoulder_roll_link
+          - l_elbow_link
+          - l_wrist_link
+          - r_shoulder_roll_link
+          - r_elbow_link
+          - r_wrist_link
+          - head_yaw_link
+          - head_pitch_link
+      ground:
+        geom_names: [floor]
+  sim_dt: 0.002
+  ctrl_dt: 0.02
+  max_episode_seconds: 10.0
+  auto_reset: true
+  scale_rewards_by_dt: false
+  finite_validation_interval: 32
+  observations:
+    policy:
+      enable_corruption: false
+      terms:
+        obs:
+          func: unilab.tasks.supermimic.manager_terms.supermimic_obs
+          params: {command_name: motion}
+    future:
+      enable_corruption: false
+      terms:
+        goal:
+          func: unilab.tasks.supermimic.manager_terms.supermimic_goal
+          params:
+            command_name: motion
+            num_frames: ${env.commands.motion.goal_frames}
+  actions:
+    # 单一连续关节位置动作项（22 维），不是技能选择动作；动作缩放与默认偏置
+    # 在 SuperMimicAction / robot.action_scale 中按关节类型固定，故此处无
+    # scale / use_default_offset / actuator_names 参数。
+    joint_pos:
+      _target_: unilab.tasks.supermimic.manager_terms.SuperMimicActionCfg
+      entity_name: robot
+      command_name: motion
+  commands:
+    motion:
+      _target_: unilab.tasks.supermimic.manager_terms.SuperMimicCommandCfg
+      entity_name: robot
+      mjcf_path: src/unilab/assets/robots/pi_plus/pi_plus.xml
+      eval_mode: false
+      # torch.compile of the step-path MDP functions (enable on CUDA hosts).
+      compile: false
+      gamma: 0.99
+      src_fps: 30.0
+      reset_noise: true
+      max_episode_steps: 500
+      goal_frames: 10
+      history_length: 10
+      wm_structured: true
+      # xi = [friction scale(1), joint offsets(22), base CoM offset(3)]
+      context_dim: 26
+      w_amp: 0.0
+      amp_tol: 0.02
+      amp_scale: 0.5
+      amp_min_height: 0.8
+      amp_ankles: [3, 6]
+      w_speed: 0.0
+      speed_min: 2.0
+      speed_tol: 0.3
+      speed_scale: 1.5
+      speed_bodies: [3, 6, 9, 12]
+      resampling_time_range: [1.0e9, 1.0e9]
+      # 混合技能参考动作库（117 段，30 Hz，27 列 CSV：root xyz + quat xyzw +
+      # 20 关节）。含平地行走/跑/转向、跌倒起身（lafan1_fallAndGetUp* /
+      # ground*）、跳跃（jumps*）、舞蹈（dance*/bm_dance*）、格斗、功夫
+      # （bm_kungfu）、踢球（bm_*kick*）等。所有片段共用同一 action/obs/goal
+      # 契约；采样器按 bin 自适应选 (clip, frame)，单个 episode 只在一条片段内
+      # 推进到 clip_end。
+      motion_files:
+        # 动作库共 117 段：AMP 35 + GMR LAFAN1 77 + BeyondMimic 5。
+        - src/unilab/assets/motions/pi_plus/csv/walk.csv
+        - src/unilab/assets/motions/pi_plus/csv/walk_back.csv
+        - src/unilab/assets/motions/pi_plus/csv/walk_left.csv
+        - src/unilab/assets/motions/pi_plus/csv/walk_right.csv
+        - src/unilab/assets/motions/pi_plus/csv/run.csv
+        - src/unilab/assets/motions/pi_plus/csv/run_left.csv
+        - src/unilab/assets/motions/pi_plus/csv/run_right.csv
+        - src/unilab/assets/motions/pi_plus/csv/turn_left.csv
+        - src/unilab/assets/motions/pi_plus/csv/turn_right.csv
+        - src/unilab/assets/motions/pi_plus/csv/left_move.csv
+        - src/unilab/assets/motions/pi_plus/csv/right_move.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_zouxiangqian.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_zouxianghou.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_zouzuozhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_zouyouzhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_yuandizuozhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_yuandiyouzhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_zuoyi.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_youyi.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_paobu.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_paozuozhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_paoyouzhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_zouxiangqian.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_zouxianghou.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_zouzuozhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_zouyouzhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_yuandizuozhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_yuandiyouzhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_zuoyi.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_youyi.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_paozuozhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_paoyouzhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/runfast_60s.csv
+        - src/unilab/assets/motions/pi_plus/csv/test_walk.csv
+        - src/unilab/assets/motions/pi_plus/csv/stand.csv
+        - src/unilab/assets/motions/pi_plus/csv/bm_dance1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/bm_goal.csv
+        - src/unilab/assets/motions/pi_plus/csv/bm_kick1015.csv
+        - src/unilab/assets/motions/pi_plus/csv/bm_kungfu.csv
+        - src/unilab/assets/motions/pi_plus/csv/bm_right_big_kick.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_aiming1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_aiming1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_aiming2_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_aiming2_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_aiming2_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance1_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance2_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance2_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance2_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance2_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance2_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fallAndGetUp1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fallAndGetUp1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fallAndGetUp1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fallAndGetUp2_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fallAndGetUp2_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fallAndGetUp3_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fight1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fight1_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fight1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fightAndSports1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fightAndSports1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_ground1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_ground1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_ground1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_ground2_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_ground2_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_jumps1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_jumps1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_jumps1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_multipleActions1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_multipleActions1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_multipleActions1_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_multipleActions1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles2_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles2_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles2_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles3_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles3_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles4_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles4_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles4_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles5_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles5_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles5_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles6_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles6_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles6_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_push1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_pushAndFall1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_pushAndFall1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_pushAndStumble1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_pushAndStumble1_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_pushAndStumble1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_run1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_run1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_run2_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_run2_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_sprint1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_sprint1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk2_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk2_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk2_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk3_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk3_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk3_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk3_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk3_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk4_subject1.csv
+  events:
+    startup_context:
+      _target_: unilab.managers.EventTermCfg
+      func: unilab.tasks.supermimic.manager_terms.SuperMimicContextEvent
+      mode: startup
+      params:
+        command_name: motion
+        asset_cfg: &context_robot
+          _target_: unilab.managers.SceneEntityCfg
+          name: robot
+        ground_asset_cfg: &context_ground
+          _target_: unilab.managers.SceneEntityCfg
+          name: ground
+          geom_names: [floor]
+    reset_context:
+      _target_: unilab.managers.EventTermCfg
+      func: unilab.tasks.supermimic.manager_terms.SuperMimicContextEvent
+      mode: reset
+      params:
+        command_name: motion
+        asset_cfg: *context_robot
+        ground_asset_cfg: *context_ground
+    joint_offsets:
+      _target_: unilab.managers.EventTermCfg
+      func: unilab.tasks.supermimic.manager_terms.SuperMimicJointOffsetEvent
+      mode: reset
+      params: {command_name: motion}
+  terminations:
+    hard:
+      _target_: unilab.managers.TerminationTermCfg
+      func: unilab.tasks.supermimic.manager_terms.supermimic_termination
+      params: {command_name: motion}
+    timeout:
+      _target_: unilab.managers.TerminationTermCfg
+      func: unilab.tasks.supermimic.manager_terms.supermimic_timeout
+      time_out: true
+      params: {command_name: motion}
+    clip_end:
+      _target_: unilab.managers.TerminationTermCfg
+      func: unilab.tasks.supermimic.manager_terms.supermimic_clip_end
+      time_out: true
+      params: {command_name: motion}
+  policy_observation_group: policy
+  critic_observation_group: future
+
+reward:
+  tracking:
+    _target_: unilab.managers.RewardTermCfg
+    func: unilab.tasks.supermimic.manager_terms.supermimic_reward
+    weight: 1.0
+    params: {command_name: motion}

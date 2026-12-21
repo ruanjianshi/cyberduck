@@ -1,0 +1,12 @@
+<mujoco model="g1_flat_floor_entity">
+  <option integrator="implicitfast" timestep="0.006666666666666667"/>
+  <worldbody>
+    <body name="floor">
+      <!-- IsaacSim's MJCF importer does not provide the stable per-env contact
+           semantics UniSim needs for a zero-size plane. This bounded box covers
+           the task's +/-0.5 m reset range and the 20 s maximum command reach;
+           GridCloner collision filtering retains env isolation. -->
+      <geom name="floor" type="box" size="24.0 24.0 0.05" pos="0 0 -0.05" mass="1"/>
+    </body>
+  </worldbody>
+</mujoco>

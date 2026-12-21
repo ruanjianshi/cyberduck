@@ -1,0 +1,137 @@
+{
+  "model": "cyberduck_roll_v4",
+  "task": "CyberDuckRollFlat",
+  "description": "REJECTED: v4 flops prone onto the ground before rolling over; not a valid head-pivot forward roll. Forward roll v4 (smoothness iteration): re-optimized 20-keyframe sagittal-symmetric roll trajectory with 4-step start ramp -> 14-step linear crossfade -> HOME-standing MLP. Reduces roll backtracking 259.7->26.5 deg, max backward step -15.3->-2.5 deg, joint jerk 21.0->11.1 rad/s/tick and action acceleration RMS 0.123->0.085, with clean four-wheel HOME end. Single time-indexed 59->14 ONNX.",
+  "source": {
+    "roll_actions_table": "models/roll/roll_actions_140x14.npy (140 steps x 14-D actions; cosine keyframes from roll_keys_20x5.npy incl. 4-step start ramp)",
+    "roll_keys": "models/roll/roll_keys_20x5.npy (20 keyframes x [hip_pitch, calf, neck_pitch, head_pitch, wheel])",
+    "stand_policy": "models/standup/stand_model_1499.pt (logs/rsl_rl_ppo/CyberDuckStandUpFlat/warmstart_stand_s03/model_1499.pt)",
+    "schedule": "step<140: roll_actions[step]; 140<=step<154: alpha=(step-140+1)/14, action=(1-alpha)*obs[32:46] + alpha*stand_post(raw stand MLP); step>=154: stand_post(raw stand MLP)",
+    "stand_postprocess": "raw action[7] (head_roll)=0; raw action[12:14]=clamp(raw,-0.5,0.5) -> wheel velocity targets +/-10 rad/s"
+  },
+  "onnx": {
+    "files": [
+      "policy.onnx",
+      "policy.onnx.data"
+    ],
+    "inputs": {
+      "obs": [
+        1,
+        59
+      ]
+    },
+    "outputs": {
+      "actions": [
+        1,
+        14
+      ]
+    },
+    "opset": 18,
+    "parity_max_abs_diff_vs_torch": 9.5e-07
+  },
+  "observation_59": {
+    "0:3": "base_ang_vel body frame (gyro)",
+    "3:6": "projected gravity in body frame (roll-task clean convention; upright = [0, 0, -1])",
+    "6:18": "joint_pos(12) minus HOME in order [l_hip_yaw,l_hip_roll,l_hip_pitch,l_calf,neck_pitch,head_pitch,head_yaw,head_roll,r_hip_yaw,r_hip_roll,r_hip_pitch,r_calf]",
+    "18:32": "joint_vel(14) entity order [l legs4,l_ankle,neck4,head_roll,r legs4,r_ankle]",
+    "32:46": "last_action(14) raw policy action from previous 50 Hz tick (postprocessed action actually sent to actuators); also used as the starting point of the 14-step handoff crossfade",
+    "46:59": "time-slot command: runner must write obs[46] = control step index since episode reset (float, 0,1,2,... at 50 Hz); obs[47:59]=0. ONNX zeros [46:59] before the stand MLP."
+  },
+  "action_14": {
+    "joint_pos_12": "order [l_hip_yaw,l_hip_roll,l_hip_pitch,l_calf,neck_pitch,head_pitch,head_yaw,head_roll,r_hip_yaw,r_hip_roll,r_hip_pitch,r_calf]; target = HOME + 0.5 * action",
+    "wheel_vel_2": "order [l_ankle,r_ankle]; target angular velocity = 20 * action rad/s; stand/blend stage actions are clamped to +/-0.5 (target +/-10 rad/s); for hardware add joint-limit clamp and wheel safety clamp",
+    "HOME": {
+      "l_hip_yaw": 0.0,
+      "l_hip_roll": 0.0,
+      "l_hip_pitch": 1.134464,
+      "l_calf": -1.151917,
+      "l_ankle_joint": 0.0,
+      "neck_pitch": -1.521229,
+      "head_pitch": 1.451416,
+      "head_yaw": 0.0,
+      "head_roll": 0.0,
+      "r_hip_yaw": 0.0,
+      "r_hip_roll": 0.0,
+      "r_hip_pitch": 1.134464,
+      "r_calf": -1.151917,
+      "r_ankle_joint": 0.0
+    }
+  },
+  "validation": {
+    "protocol": "CyberDuckRollFlat MuJoCo task env, upright HOME start, nominal env (DR/action delay/obs noise disabled), 295-step 50 Hz episode, 32 envs x 4 reset seeds (1,2,777,20261216), exported ONNX closed loop with step injected at obs[46]",
+    "metrics_mean_over_all_seeds": {
+      "success_fraction_all_criteria": 1.0,
+      "roll360_fraction_aligned_theta_ge_330deg": 1.0,
+      "inverted_fraction_min_body_up_z_lt_-0.7": 1.0,
+      "head_top_contact_fraction": 1.0,
+      "head_top_contact_steps_mean": 8.0,
+      "aligned_theta_max_mean_deg": 387.0,
+      "min_align_mean": 1.0,
+      "final_standing_fraction_last_50_steps": 1.0,
+      "final_height_mean_m": 0.22,
+      "final_tilt_mean_deg": 0.2,
+      "final_four_wheel_contact_fraction": 1.0,
+      "final_stance_joint_pose_mse": 0.001,
+      "final_planar_speed_mean_m_s": 0.02,
+      "planar_drift_mean_m": 0.04,
+      "falls": 0
+    },
+    "smoothness_audit_v3_to_v4": {
+      "roll_backtrack_total_deg": [
+        259.7,
+        26.5
+      ],
+      "roll_negative_progress_steps": [
+        58,
+        27
+      ],
+      "roll_min_step_deg_per_tick": [
+        -15.3,
+        -2.5
+      ],
+      "roll_max_step_deg_per_tick": [
+        25.8,
+        11.5
+      ],
+      "roll_stall_steps_lt_1p5_deg": [
+        62,
+        44
+      ],
+      "roll_ground_support_fraction": [
+        0.75,
+        0.79
+      ],
+      "roll_joint_velocity_max_rad_s": [
+        30.9,
+        25.5
+      ],
+      "roll_joint_jerk_max_rad_s_per_tick": [
+        21.0,
+        11.1
+      ],
+      "roll_action_accel_rms": [
+        0.123,
+        0.085
+      ],
+      "handoff_max_action_jump": [
+        0.45,
+        0.22
+      ],
+      "roll_vertical_speed_max_m_s": [
+        1.12,
+        1.56
+      ],
+      "roll_vertical_speed_change_max_m_s": [
+        0.73,
+        1.14
+      ],
+      "note": "v4 makes roll progress much more continuous and cuts action/joint jerk roughly in half; a small vertical hop/bounce component remains and is slightly larger than v3, tracked as a remaining limitation."
+    }
+  },
+  "limitations": [
+    "Validated only in nominal MuJoCo (domain randomization, 16-30 ms action delay and observation noise disabled in this iteration).",
+    "The roll phase is still an open-loop sagittal-symmetric keyframe table; 140 steps + 14-step crossfade to the closed-loop stand MLP. Reset the runner at the start of each roll episode and call at 50 Hz.",
+    "A residual slow phase around ~90 deg and a small vertical bounce component remain; v4 substantially reduces backtracking and jerk but is not a fully force-controlled dynamic roll.",
+    "Not validated on real hardware; clamp joint position targets to URDF limits, calibrate ankle velocity/timing-belt scale, wheel safety limits and control latency before deployment."
+  ]
+}

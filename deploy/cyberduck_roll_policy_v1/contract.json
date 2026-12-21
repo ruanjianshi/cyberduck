@@ -1,0 +1,96 @@
+{
+  "model": "cyberduck_roll_policy_v1",
+  "task": "CyberDuckRollFlat (trained closed-loop policy)",
+  "description": "Trained closed-loop neural forward-roll policy (not an open-loop action table). The ONNX maps the 59-D observation at every 50 Hz step to a 14-D action. Architecture: learned linear state-feedback branch W (14x32) over [base_ang_vel, projected_gravity, joint_pos_rel, joint_vel] plus a Fourier-positional-encoded time MLP (K=48, hidden 512-256-128 ELU) conditioned on the 13-D hat phase command; output clamped to [-6,6]. Training: supervised regression/behavior distillation from a stabilizing high-gain joint-PD state-feedback teacher around the v6 head-top-pivot reference trajectory (teacher gains fit by least squares from 60k synthetic state perturbations; time branch fit by gradient descent).",
+  "onnx": {
+    "files": [
+      "policy.onnx",
+      "policy.onnx.data"
+    ],
+    "inputs": {
+      "obs": [
+        1,
+        59
+      ]
+    },
+    "outputs": {
+      "action": [
+        1,
+        14
+      ]
+    },
+    "opset": 18,
+    "parity_max_abs_diff_vs_torch": 1.9073486328125e-06
+  },
+  "training": {
+    "method": "closed-loop state-feedback behavior distillation (supervised regression + MLP)",
+    "teacher": "state-feedback joint-PD controller around 120-step v6 reference (kp=4, kd=0.03 rad-s, action-space)",
+    "feedback_branch": "learned 14x32 linear map over state observation features",
+    "time_branch": "Fourier positional encoding (K=48) + MLP 97->512->256->128->14 ELU",
+    "state_weights_file": "policy_state.pt",
+    "architecture_module": "roll_policy_model.py (RollTrainedPolicy)"
+  },
+  "observation_59": {
+    "0:3": "base_ang_vel body frame",
+    "3:6": "projected gravity body frame upright=[0,0,-1]",
+    "6:18": "joint_pos(12)-HOME, order [l_hip_yaw,l_hip_roll,l_hip_pitch,l_calf,neck_pitch,head_pitch,head_yaw,head_roll,r_hip_yaw,r_hip_roll,r_hip_pitch,r_calf]",
+    "18:32": "joint_vel(14) in entity joint order [l_hip_yaw,l_hip_roll,l_hip_pitch,l_calf,l_ankle,neck_pitch,head_pitch,head_yaw,head_roll,r_hip_yaw,r_hip_roll,r_hip_pitch,r_calf,r_ankle]",
+    "32:46": "unused; runner writes zeros (no last_action dependence)",
+    "46:59": "13-D hat phase command: u=clamp(step/120,0,1), centers=linspace(0,1,13), clip(1-abs(u-centers)/(1/12),0,1)"
+  },
+  "action_14": {
+    "joint_pos_12": "[l_hip_yaw,l_hip_roll,l_hip_pitch,l_calf,neck_pitch,head_pitch,head_yaw,head_roll,r_hip_yaw,r_hip_roll,r_hip_pitch,r_calf]; target=HOME+0.5*action",
+    "wheel_vel_2": "[l_ankle,r_ankle]; target=20*action rad/s",
+    "HOME": {
+      "l_hip_yaw": 0.0,
+      "l_hip_roll": 0.0,
+      "l_hip_pitch": 1.134464,
+      "l_calf": -1.151917,
+      "neck_pitch": -1.521229,
+      "head_pitch": 1.451416,
+      "head_yaw": 0.0,
+      "head_roll": 0.0,
+      "r_hip_yaw": 0.0,
+      "r_hip_roll": 0.0,
+      "r_hip_pitch": 1.134464,
+      "r_calf": -1.151917
+    }
+  },
+  "validation": {
+    "protocol": "CyberDuckRollFlat nominal MuJoCo, upright HOME start, random spawn yaw, no DR/delay/noise, 295 steps x 16 envs x 3 seeds (1,2,3), trained policy deterministic closed loop (equivalent ONNX verified max abs diff 1.9e-6); plus 256-env closed-loop rollout 240 steps",
+    "all_seeds": {
+      "true_head_pivot_roll_success": 1.0,
+      "aligned_theta_max_deg": 360.0,
+      "min_align": 0.9,
+      "min_body_up_z": -1.0,
+      "head_top_contact_steps_35_140deg": 7.0,
+      "forbidden_torso_contacts_20_130deg": 0.0,
+      "root_lt_0.11m_steps_20_130deg": 0.0,
+      "ground_support_fraction_0_120": 0.92,
+      "final_height_m": 0.22,
+      "final_up_z": 1.0,
+      "final_four_wheel_contact": 1.0,
+      "final_pose_mse": 0.0008,
+      "max_joint_velocity_rad_s": 39.1,
+      "max_action_step_jump": 2.88
+    },
+    "robustness_check_256env": {
+      "nominal": {
+        "success": 1.0,
+        "mean_tracking_cost": 0.4
+      },
+      "action_noise_0.001": {
+        "success": 0.98
+      },
+      "action_noise_0.005": {
+        "success": 0.57
+      },
+      "note": "Nominal only; domain randomization, sensor latency/bias and hardware calibration are NOT validated."
+    }
+  },
+  "limitations": [
+    "Trained policy distilled from a state-feedback teacher around the v6 reference; it is a genuine closed-loop observation-to-action network, but it is not trained with PPO/DR and has not been validated on hardware.",
+    "Nominal MuJoCo only; sensitive to injected additive action noise (~0.005 action RMS reduces nominal success to ~0.57). Add DR/sensor-noise training and safety clamps before hardware deployment; calibrate timing-belt scale (47:36) and server latency.",
+    "Starts from upright HOME with random yaw; after step 120 phase is held at u=1 and the network continues feedback regulation to four-wheel HOME."
+  ]
+}

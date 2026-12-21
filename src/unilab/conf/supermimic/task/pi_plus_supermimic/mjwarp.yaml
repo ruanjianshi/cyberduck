@@ -1,0 +1,13 @@
+# @package _global_
+defaults:
+  - /task/pi_plus_supermimic/base
+  - _self_
+
+training:
+  task_name: PiPlusSuperMimic
+  sim_backend: mjwarp
+
+env:
+  mjwarp_nconmax: 96
+  mjwarp_njmax: 400
+  autoreset_cuda_graph: true

@@ -1,0 +1,235 @@
+[build-system]
+requires = ["uv_build>=0.12.1,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# Downloaded robot meshes stay out of the wheel; keep in sync with
+# ROBOT_ASSET_SPECS in src/unilab/assets/hub.py.
+source-exclude = [
+    "/src/unilab/assets/bots",
+    "/src/unilab/assets/robots/g1/assets",
+    "/src/unilab/assets/robots/g1/textures",
+    "/src/unilab/assets/robots/go2/assets",
+]
+
+[project]
+name = "unilab"
+version = "1.6.6"
+description = "Configurable, contract-driven robot learning across physics backends"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "UniLab Authors" }]
+keywords = ["robot-learning", "reinforcement-learning", "mujoco", "simulation"]
+classifiers = [
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "numpy",
+    "unisim-core==2.9.3",
+    "prettytable>=3.10",
+    # A range (not an exact pin) lets ROCm users substitute a ROCm torch
+    # build; uv.lock pins the tested CUDA builds via tool.uv.sources.
+    "torch>=2.9,<2.15",
+    "gymnasium",
+    "imageio",
+    "etils",
+    "hydra-core>=1.3",
+    "omegaconf",
+    "packaging",
+    "mediapy",
+    "setuptools",
+    "rich",
+    "tqdm",
+    "typing-extensions",
+    "lark>=1.3.1",
+    "onnxruntime<1.20 ; python_version < '3.11'",
+    "onnxruntime>=1.20 ; python_version >= '3.11'",
+    "huggingface_hub>=0.25",
+    "ninja ; sys_platform == 'linux'",
+    "imageio-ffmpeg>=0.6.0",
+    "viser>=1.0.26",
+    "trimesh>=3.21.7",
+]
+
+[project.scripts]
+train = "unilab.cli:train_main"
+eval = "unilab.cli:eval_main"
+demo = "unilab.cli:demo_main"
+unilab-complete = "unilab.cli_completion:main"
+unilab-viz-nan = "unilab.utils.nan_viz:main"
+unilab-render-teaser = "unilab.visualization.teaser:main"
+unilab-pull-assets = "unilab.assets.pull:main"
+uni-cumps = "unilab.training.cuda_mps_cli:main"
+
+[project.urls]
+Homepage = "https://unilabsim.github.io"
+Documentation = "https://unilabsim.github.io/UniLab-doc/"
+Repository = "https://github.com/unilabsim/UniLab"
+Issues = "https://github.com/unilabsim/UniLab/issues"
+
+[project.optional-dependencies]
+# Drake C++ is an external toolchain; the native extension is built against
+# the local DRAKE_HOME after sync. mujoco provides the playback renderer.
+drake = [
+    "drake-uni==0.2.0",
+    "mujoco>=3.5",
+]
+# MuJoCo 4.1 requires Python >=3.11; mjbatch 0.3.5 is built against it.
+mujoco = [
+    "mujoco~=4.1.0 ; python_version >= '3.11'",
+    "mjbatch-uni==0.3.5 ; python_version >= '3.11'",
+]
+# Shares the MuJoCo 4.1 / warp-lang >=1.15 line with the mujoco extra; the
+# floor (mujoco-warp 4.1.0's own upstream requirement) also keeps this extra
+# jointly installable with mtxwarp, whose CUDA runtime resolves warp-lang
+# 1.17.0.
+mjwarp = [
+    "mujoco-warp~=4.1.0 ; python_version >= '3.11'",
+    "warp-lang>=1.15",
+]
+newton = [
+    "newton==1.5.1",
+    "mujoco-warp==3.11.0",
+    "mujoco==3.11.0",
+    # Floor only: warp-lang 1.17.0 (resolved through the mtxwarp extra) also
+    # satisfies newton 1.5.1 (>=1.16.0) and mujoco-warp 3.11 (>=1.14), so the
+    # two extras can share one environment.
+    "warp-lang>=1.16.0",
+    # ViewerGL playback renderer GUI stack.
+    "pyglet>=2.1.6,<3",
+    "imgui-bundle>=1.92.0",
+]
+motrix = ["unisim-core[motrix]==2.9.3"]
+# CUDA-resident MotrixSim for Linux x86-64 with NVIDIA CUDA, delegating to
+# UniSim's CUDA MotrixSim extra (its CUDA runtime resolves warp-lang 1.17.0;
+# the `mtxwarp` name mirrors that Warp-based runtime). The upstream extra
+# still carries its pre-alignment name; the rename is tracked at
+# unilabsim/unisim#578.
+mtxwarp = ["unisim-core[motrix-gpu]==2.9.3"]
+genesis = ["genesis-world==1.3.3"]
+# Wheels are CPython 3.12/3.13 Linux x86_64 only; the marker keeps uv lock
+# resolvable for the other required-environments.
+superdex = [
+    "unisim-core[superdex]==2.9.3 ; python_version >= '3.12' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+# Tensor ray perception is optional and is discovered through UniSim's public
+# caster factory. The PyPI distribution is `uniray`; the import namespace is
+# `uni_ray`.
+ray = ["uniray[warp]==0.1.1"]
+# The merged RL/training stack (unilab.rl) needs these optional packages;
+# `pip install unilab` stays a lightweight env without them. Single extra on
+# purpose: APPO/SAC/FlashSAC/off-policy share these; only PPO (rsl-rl) is
+# lighter and does not justify its own extra.
+unirl = [
+    "tensordict",
+    "rsl-rl-lib>=5.0.0",
+    "tensorboard>=2.21.0",
+    "wandb>=0.22.3",
+]
+
+[dependency-groups]
+# The RL stack (APPO/off-policy/multi-GPU) is merged into unilab itself
+# (src/unilab/rl/), so the dev environment no longer installs unilab-rl.
+dev = ["pytest", "pytest-cov", "ruff", "mypy", "pyright>=1.1.408", "interrogate"]
+# Source checkouts keep the RL training deps installed no matter which
+# backend extra is synced: uv includes default groups on every `uv sync`/
+# `uv run`, so switching backends no longer uninstalls tensordict/rsl-rl-lib/
+# tensorboard/wandb. Dependency groups are uv-only, so `pip install unilab`
+# stays lightweight and pip users still opt in through the `unirl` extra.
+rl = ["unilab[unirl]"]
+
+[[tool.uv.index]]
+name = "r2-cu130"
+url = "https://download-r2.pytorch.org/whl/cu130"
+explicit = true
+
+[tool.uv.sources]
+# cu130 carries torch>=2.12 CUDA wheels for linux/win; macOS resolves from PyPI.
+torch = [
+    { index = "r2-cu130", marker = "sys_platform=='linux' or sys_platform=='win32'" },
+]
+[tool.uv]
+exclude-dependencies = ["torchvision"]
+# Include the dev tools and the RL training deps on every `uv sync`/`uv run`
+# so switching backend extras never uninstalls the training stack.
+default-groups = ["dev", "rl"]
+# Newton and SuperDex remain on MuJoCo 3.11 and cannot coexist with the 4.0 line.
+# mtxwarp keeps warp-lang loose (>=1.16.0) so it stays jointly installable.
+conflicts = [
+    [{ extra = "mjwarp" }, { extra = "newton" }],
+    [{ extra = "mujoco" }, { extra = "newton" }],
+    [{ extra = "mjwarp" }, { extra = "superdex" }],
+    [{ extra = "mujoco" }, { extra = "superdex" }],
+]
+required-environments = [
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64'",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src"]
+extend-exclude = [".history"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W"]
+ignore = [
+    "E501",
+    "N806",
+    "E402",
+    "F401",
+    "N801",
+    "F821",
+    "E741",
+    "N802",
+    "N803",
+    "N812",
+]
+
+[tool.interrogate]
+# Docstring coverage floor for src/unilab (issue #706). CI enforces this gate;
+# raise the floor as coverage improves instead of lowering it to pass.
+fail-under = 40
+exclude = ["tests", "docs", "build", "dist"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+no_site_packages = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: long-running training or script smoke tests, or cumulatively expensive backend matrices",
+]
+addopts = "--tb=short -m 'not slow'"
+
+[tool.coverage.run]
+source = ["src/unilab"]
+
+[tool.coverage.report]
+exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:"]
+
+[tool.pyright]
+pythonVersion = "3.10"
+venvPath = "."
+venv = ".venv"
+include = ["src/unilab"]
+exclude = [
+    "src/unilab/envs/",                     # lazy optional `mujoco` import; not installed in the pyright env
+    "src/unilab/visualization/",            # direct mujoco C bindings; not installed in the pyright env
+]
+reportMissingImports = "warning"
+reportMissingModuleSource = "none"

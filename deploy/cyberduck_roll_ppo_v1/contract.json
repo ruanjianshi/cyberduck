@@ -1,0 +1,93 @@
+{
+  "model": "cyberduck_roll_ppo_v1",
+  "task": "CyberDuckRollFlat",
+  "checkpoint": "2026-12-19_01-58-45_mujoco/model_7250.pt (best of 20,000-iteration PPO run)",
+  "description": "PPO-trained closed-loop forward-roll policy (random-initialized MLP 59->512->256->128->14 ELU, updated only by PPO). Trained from scratch for 20,000 iterations with sim2real domain randomization and reference-motion reward shaping (no BC/distillation initialization). Best checkpoint model_7250 achieves strict head-pivot roll criteria; final HOME landing is still imperfect.",
+  "onnx": {
+    "files": ["policy.onnx", "policy.onnx.data"],
+    "inputs": {"obs": [1, 59]},
+    "outputs": {"action": [1, 14]},
+    "opset": 18,
+    "parity_max_abs_diff_vs_torch": 4.76837158203125e-07
+  },
+  "training": {
+    "method": "PPO from random initialization (rsl_rl MLPModel)",
+    "iterations": 20000,
+    "num_envs": 512,
+    "steps_per_env": 24,
+    "total_env_steps": 245760000,
+    "learning_rate": 0.00025,
+    "entropy_coef": 0.005,
+    "domain_randomization": {
+      "pd_gains": [0.9, 1.1],
+      "roller_friction": [0.75, 1.25],
+      "joint_armature": [0.008, 0.012],
+      "base_mass_scale": [0.92, 1.08],
+      "base_com_xyz_m": [-0.008, 0.008],
+      "head_com_xyz_m": [-0.004, 0.004],
+      "gravity_z": [-9.91, -9.71],
+      "encoder_bias": [-0.01, 0.01],
+      "joint_frictionloss_small_joints": [0.008, 0.035],
+      "joint_damping_small_joints": [0.025, 0.075],
+      "spawn_tilt_rad": 0.03,
+      "spawn_roll_rad": 0.03,
+      "spawn_joint_noise_std": 0.02,
+      "spawn_forward_vel_mps": [-0.03, 0.03],
+      "spawn_omega_rad_s": [-0.1, 0.1],
+      "action_delay_substeps": [0, 2],
+      "imu_misalignment_deg": 3.0,
+      "observation_corruption": true
+    },
+    "reward_shaping": {
+      "reference_action_mse": 1.0,
+      "reference_state_tracking": 10.0,
+      "head_pivot_quality": 8.0,
+      "pose_after_roll": 15.0,
+      "settle_after_roll": 8.0,
+      "planar_speed_after_roll": -4.0,
+      "wheel_contact_after_roll": 20.0,
+      "head_contact_after_roll": -2.0,
+      "alignment": -5.0,
+      "support": 0.5,
+      "action_rate": -0.1,
+      "gentle_landing": 0.002
+    },
+    "run_config_snapshot": "train_run_config.json"
+  },
+  "observation_59": {
+    "0:3": "base_ang_vel body frame",
+    "3:6": "projected gravity body frame ([0,0,-1] upright)",
+    "6:18": "joint_pos(12)-HOME",
+    "18:32": "joint_vel(14) entity joint order",
+    "32:46": "last_action(14) previous raw action",
+    "46:59": "13-D hat phase command: u=clamp(step/120,0,1), centers=linspace(0,1,13), clip(1-abs(u-centers)/(1/12),0,1)"
+  },
+  "action_14": {
+    "joint_pos_12": "target=HOME+0.5*action",
+    "wheel_vel_2": "[l_ankle,r_ankle]; target=20*action rad/s"
+  },
+  "validation_nominal": {
+    "protocol": "CyberDuckRollFlat nominal MuJoCo, upright HOME, random spawn yaw, no DR/delay/noise, 295 steps, 16 envs x seeds 1/2/3 (ONNX closed loop verified seed1)",
+    "checkpoint_model_7250": {
+      "strict_roll_ok": 1.0,
+      "aligned_theta_max_deg": 335.0,
+      "min_align": 0.98,
+      "min_up_z": -1.0,
+      "head_top_contact_steps_35_140": 10.0,
+      "forbidden_torso_contacts_20_130": 0.0,
+      "root_lt_0.11m_steps_20_130": 0.0,
+      "support_fraction": 0.96,
+      "final_height_m": 0.112,
+      "final_up_z": 0.33,
+      "final_four_wheel_contact": 0.50,
+      "final_pose_mse": 0.0456,
+      "max_joint_velocity_rad_s": 39.1,
+      "max_action_step_jump": 1.22
+    }
+  },
+  "limitations": [
+    "Best checkpoint (iteration 7250) completes the strict head-pivot roll (theta 335 deg, full inversion, head-top contact 10 steps, forbidden contacts 0) but final landing/standing is incomplete: final h=0.112 m, up_z=0.33, wheels=0.50, pose MSE=0.0456 vs HOME h=0.220/up_z=1/wheels=1/pose~0.0008.",
+    "Later in the 20k run (approx 8k-20k) PPO drifted into a stationary head-down local optimum; final model_19999 is not usable. A short reward-adjusted continuation from model_7750 degraded and was stopped; best PPO checkpoint is model_7250.",
+    "Trained with domain randomization but validation shown is nominal only; hardware deployment is not validated."
+  ]
+}

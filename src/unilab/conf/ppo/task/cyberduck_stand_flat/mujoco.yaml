@@ -1,0 +1,14 @@
+# @package _global_
+# MuJoCo owner for the CyberDuck stand task: inherits the shared dimension
+# contract and the on-policy budget from base.yaml.
+defaults:
+  - /task/cyberduck_stand_flat/base
+  - _self_
+
+training:
+  task_name: CyberDuckStandFlat
+  sim_backend: mujoco
+play_profile:
+  enabled: true
+  env:
+    render_spacing: 2.0

@@ -1,0 +1,309 @@
+# @package _global_
+# HighTorque Mini Pi Plus UFO task (RoboParty UFO: FB-CPR-Aux / TeCH / I-BFM / P-BFM designs).
+# Robot = pi_plus (22 DoF: 20 limb joints + head_yaw/head_pitch; wrists fixed),
+# reference motions = the 117-clip pi_plus library (30 Hz CSV -> 50 Hz MotionLib).
+#
+# Contract (upstream HumanoidVerse/G1Env observation layout scaled to pi_plus):
+#   policy action (22) in [-1, 1] -> normalized action in [-5, 5] (clip 5)
+#     -> target = default_q + offset + action_scale(0.25) * effort/kp * raw_action
+#     (action_rescale=true; unit policy action moves the target by
+#      1.25 * effort/kp rad).
+#   env policy observation ("obs", 50): [dof_pos_rel(22), dof_vel(22),
+#     projected_gravity(3), base_ang_vel(3)] with uniform noise
+#     (dof_pos 0.01, dof_vel 0.5, gravity 0.05, ang_vel 0.2 half-width).
+#   The learner also reads command.privileged_obs() (373 = 15*25 bodies - 2:
+#     root height, heading-local body positions, tan/norm rotations, velocities),
+#     command.a_prev (normalized last action, 22) and maintains history_actor
+#     (4 previous frames grouped by sorted keys = 288).
+#   Auxiliary rewards (raw penalties, scaled in the agent):
+#     penalty_torques, penalty_action_rate, limits_dof_pos, limits_torque,
+#     penalty_undesired_contact, penalty_feet_ori, penalty_ankle_roll,
+#     penalty_slippage (plus diagnostics limits_dof_vel).
+#   Episode length 500 steps (10 s at 50 Hz); no hard termination (upstream
+#     terminate_* flags are off) and manual resets (auto_reset: false).
+env:
+  seed: null
+  scene:
+    model_file: src/unilab/assets/robots/pi_plus/scene_flat.xml
+    default_keyframe_name: home
+    entities:
+      robot:
+        root_body_name: base_link
+        joint_names: &pi_plus_joints
+          - l_hip_pitch_joint
+          - l_hip_roll_joint
+          - l_thigh_joint
+          - l_calf_joint
+          - l_ankle_pitch_joint
+          - l_ankle_roll_joint
+          - l_shoulder_pitch_joint
+          - l_shoulder_roll_joint
+          - l_upper_arm_joint
+          - l_elbow_joint
+          - r_hip_pitch_joint
+          - r_hip_roll_joint
+          - r_thigh_joint
+          - r_calf_joint
+          - r_ankle_pitch_joint
+          - r_ankle_roll_joint
+          - r_shoulder_pitch_joint
+          - r_shoulder_roll_joint
+          - r_upper_arm_joint
+          - r_elbow_joint
+          - head_yaw_joint
+          - head_pitch_joint
+        actuator_names: *pi_plus_joints
+        body_names:
+          - base_link
+          - l_hip_pitch_link
+          - l_hip_roll_link
+          - l_thigh_link
+          - l_calf_link
+          - l_ankle_pitch_link
+          - l_ankle_roll_link
+          - l_shoulder_pitch_link
+          - l_shoulder_roll_link
+          - l_upper_arm_link
+          - l_elbow_link
+          - l_wrist_link
+          - r_hip_pitch_link
+          - r_hip_roll_link
+          - r_thigh_link
+          - r_calf_link
+          - r_ankle_pitch_link
+          - r_ankle_roll_link
+          - r_shoulder_pitch_link
+          - r_shoulder_roll_link
+          - r_upper_arm_link
+          - r_elbow_link
+          - r_wrist_link
+          - head_yaw_link
+          - head_pitch_link
+      ground:
+        geom_names: [floor]
+  sim_dt: 0.002
+  ctrl_dt: 0.02
+  max_episode_seconds: 10.0
+  auto_reset: false
+  scale_rewards_by_dt: false
+  finite_validation_interval: 32
+  observations:
+    policy:
+      enable_corruption: false
+      concatenate_terms: true
+      terms:
+        state:
+          func: unilab.tasks.UFO.manager_terms.bfm_state_obs
+          params: {command_name: motion}
+  actions:
+    joint_pos:
+      _target_: unilab.tasks.UFO.manager_terms.UFOActionCfg
+      entity_name: robot
+      command_name: motion
+      action_scale: 0.25
+      action_clip_value: 5.0
+      normalize_action_from: 1.0
+      normalize_action_to: 5.0
+      action_rescale: true
+  commands:
+    motion:
+      _target_: unilab.tasks.UFO.manager_terms.UFOCommandCfg
+      entity_name: robot
+      mjcf_path: src/unilab/assets/robots/pi_plus/pi_plus.xml
+      eval_mode: false
+      src_fps: 30.0
+      reset_noise_scale: 0.0
+      lie_down_init: true
+      lie_down_prob: 0.3
+      lie_down_root_z: 0.15
+      max_episode_steps: 500
+      obs_noise: true
+      soft_dof_pos_limit: 0.95
+      soft_dof_vel_limit: 0.95
+      soft_torque_limit: 0.95
+      foot_contact_height: 0.06
+      undesired_contact_height: 0.04
+      resampling_time_range: [1.0e9, 1.0e9]
+      motion_files:
+        # 117 clips: AMP 35 + GMR LAFAN1 77 + BeyondMimic 5.
+        - src/unilab/assets/motions/pi_plus/csv/walk.csv
+        - src/unilab/assets/motions/pi_plus/csv/walk_back.csv
+        - src/unilab/assets/motions/pi_plus/csv/walk_left.csv
+        - src/unilab/assets/motions/pi_plus/csv/walk_right.csv
+        - src/unilab/assets/motions/pi_plus/csv/run.csv
+        - src/unilab/assets/motions/pi_plus/csv/run_left.csv
+        - src/unilab/assets/motions/pi_plus/csv/run_right.csv
+        - src/unilab/assets/motions/pi_plus/csv/turn_left.csv
+        - src/unilab/assets/motions/pi_plus/csv/turn_right.csv
+        - src/unilab/assets/motions/pi_plus/csv/left_move.csv
+        - src/unilab/assets/motions/pi_plus/csv/right_move.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_zouxiangqian.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_zouxianghou.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_zouzuozhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_zouyouzhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_yuandizuozhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_yuandiyouzhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_zuoyi.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_youyi.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_paobu.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_paozuozhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_paoyouzhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_zouxiangqian.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_zouxianghou.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_zouzuozhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_zouyouzhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_yuandizuozhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_yuandiyouzhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_zuoyi.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_youyi.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_paozuozhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/zh_new_paoyouzhuan.csv
+        - src/unilab/assets/motions/pi_plus/csv/runfast_60s.csv
+        - src/unilab/assets/motions/pi_plus/csv/test_walk.csv
+        - src/unilab/assets/motions/pi_plus/csv/stand.csv
+        - src/unilab/assets/motions/pi_plus/csv/bm_dance1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/bm_goal.csv
+        - src/unilab/assets/motions/pi_plus/csv/bm_kick1015.csv
+        - src/unilab/assets/motions/pi_plus/csv/bm_kungfu.csv
+        - src/unilab/assets/motions/pi_plus/csv/bm_right_big_kick.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_aiming1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_aiming1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_aiming2_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_aiming2_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_aiming2_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance1_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance2_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance2_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance2_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance2_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_dance2_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fallAndGetUp1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fallAndGetUp1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fallAndGetUp1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fallAndGetUp2_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fallAndGetUp2_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fallAndGetUp3_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fight1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fight1_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fight1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fightAndSports1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_fightAndSports1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_ground1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_ground1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_ground1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_ground2_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_ground2_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_jumps1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_jumps1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_jumps1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_multipleActions1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_multipleActions1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_multipleActions1_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_multipleActions1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles2_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles2_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles2_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles3_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles3_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles4_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles4_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles4_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles5_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles5_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles5_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles6_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles6_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_obstacles6_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_push1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_pushAndFall1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_pushAndFall1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_pushAndStumble1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_pushAndStumble1_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_pushAndStumble1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_run1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_run1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_run2_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_run2_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_sprint1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_sprint1_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk1_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk1_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk1_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk2_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk2_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk2_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk3_subject1.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk3_subject2.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk3_subject3.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk3_subject4.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk3_subject5.csv
+        - src/unilab/assets/motions/pi_plus/csv/lafan1_walk4_subject1.csv
+  events:
+    startup_domain_rand:
+      _target_: unilab.managers.EventTermCfg
+      func: unilab.tasks.UFO.manager_terms.UFODomainRandomizationEvent
+      mode: startup
+      params:
+        command_name: motion
+        asset_cfg: &domain_rand_robot
+          _target_: unilab.managers.SceneEntityCfg
+          name: robot
+        randomize_friction: false
+        randomize_base_com: true
+        randomize_default_dof_pos: false
+    reset_domain_rand:
+      _target_: unilab.managers.EventTermCfg
+      func: unilab.tasks.UFO.manager_terms.UFODomainRandomizationEvent
+      mode: reset
+      params:
+        command_name: motion
+        asset_cfg: *domain_rand_robot
+        randomize_friction: true
+        friction_range: [0.5, 1.25]
+        randomize_base_com: false
+        randomize_default_dof_pos: true
+        default_dof_pos_range: [-0.02, 0.02]
+    randomize_link_mass:
+      _target_: unilab.managers.EventTermCfg
+      func: unilab.tasks.UFO.manager_terms.UFORandomizeRigidBodyMass
+      mode: reset
+      params:
+        asset_cfg: *domain_rand_robot
+        mass_distribution_params: [0.95, 1.05]
+        operation: scale
+        distribution: uniform
+        recompute_inertia: false
+    push_robots:
+      _target_: unilab.managers.EventTermCfg
+      func: unilab.tasks.UFO.manager_terms.UFOPushBySettingVelocity
+      mode: interval
+      interval_range_s: [1.0, 3.0]
+      params:
+        velocity_range:
+          x: [-0.5, 0.5]
+          y: [-0.5, 0.5]
+          z: [0.0, 0.0]
+          roll: [-0.5, 0.5]
+          pitch: [-0.5, 0.5]
+          yaw: [-0.5, 0.5]
+        asset_cfg: *domain_rand_robot
+  terminations:
+    timeout:
+      _target_: unilab.managers.TerminationTermCfg
+      func: unilab.tasks.UFO.manager_terms.ufo_timeout
+      time_out: true
+      params: {command_name: motion}
+  policy_observation_group: policy
+  critic_observation_group: null
+
+reward:
+  aux_sum:
+    _target_: unilab.managers.RewardTermCfg
+    func: unilab.tasks.UFO.manager_terms.ufo_reward
+    weight: 1.0
+    params: {command_name: motion}

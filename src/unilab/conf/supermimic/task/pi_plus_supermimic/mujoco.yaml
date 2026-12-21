@@ -1,0 +1,8 @@
+# @package _global_
+defaults:
+  - /task/pi_plus_supermimic/base
+  - _self_
+
+training:
+  task_name: PiPlusSuperMimic
+  sim_backend: mujoco

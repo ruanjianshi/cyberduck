@@ -1,0 +1,79 @@
+{
+  "model": "cyberduck_roll_v5",
+  "task": "CyberDuckRollFlat",
+  "description": "Forward roll v5: TRUE head-top-pivot continuous forward roll. Chin/neck/head tuck brings the flat head top onto the ground while the body stays piked (root z~0.17-0.20 m, no base/neck/calf/hip ground contact in the early phase); the body rolls continuously over the head top through full inversion (>360 deg measured, alignment 0.99) and lands directly in the four-wheel HOME stance. Single 59->14 ONNX time-indexed 120-step action table.",
+  "source": {
+    "roll_actions_table": "models/roll/roll_actions_120x14.npy (120 steps x 14-D actions; head-pivot roll + catch stages)",
+    "schedule": "step<120: roll_actions_120x14[step]; step>=120: zero action (HOME stance)"
+  },
+  "onnx": {
+    "files": [
+      "policy.onnx",
+      "policy.onnx.data"
+    ],
+    "inputs": {
+      "obs": [
+        1,
+        59
+      ]
+    },
+    "outputs": {
+      "actions": [
+        1,
+        14
+      ]
+    },
+    "opset": 18,
+    "parity_max_abs_diff_vs_torch": 0.0
+  },
+  "observation_59": {
+    "0:3": "base_ang_vel body frame (gyro)",
+    "3:6": "projected gravity in body frame (upright=[0,0,-1])",
+    "6:18": "joint_pos(12) minus HOME",
+    "18:32": "joint_vel(14) entity order",
+    "32:46": "last_action(14) previous raw action (not used by the lookup policy but kept in the shared 59-D contract)",
+    "46:59": "runner writes obs[46]=control step index since episode reset (50 Hz); obs[47:59]=0"
+  },
+  "action_14": {
+    "joint_pos_12": "order [l_hip_yaw,l_hip_roll,l_hip_pitch,l_calf,neck_pitch,head_pitch,head_yaw,head_roll,r_hip_yaw,r_hip_roll,r_hip_pitch,r_calf]; target=HOME+0.5*action",
+    "wheel_vel_2": "order [l_ankle,r_ankle]; target angular velocity=20*action rad/s",
+    "HOME": {
+      "l_hip_yaw": 0.0,
+      "l_hip_roll": 0.0,
+      "l_hip_pitch": 1.134464,
+      "l_calf": -1.151917,
+      "neck_pitch": -1.521229,
+      "head_pitch": 1.451416,
+      "head_yaw": 0.0,
+      "head_roll": 0.0,
+      "r_hip_yaw": 0.0,
+      "r_hip_roll": 0.0,
+      "r_hip_pitch": 1.134464,
+      "r_calf": -1.151917
+    }
+  },
+  "validation": {
+    "protocol": "CyberDuckRollFlat nominal MuJoCo env, upright HOME start, no DR/delay/obs noise, 295 steps x 32 envs x 4 reset seeds (1,2,777,20261216), exported ONNX closed loop with step injected in obs[46]",
+    "criteria_and_results_all_seeds": {
+      "true_head_pivot_roll_success_fraction": 1.0,
+      "aligned_theta_max_deg": 363.0,
+      "min_align": 0.99,
+      "min_body_up_z": -1.0,
+      "head_top_down_contact_steps_in_35_140deg_window": 7.0,
+      "forbidden_torso_contacts_in_20_130deg_window": 0.0,
+      "root_below_0.11m_steps_in_20_130deg_window": 0.0,
+      "ground_support_fraction_0_120": 0.95,
+      "roll_backtrack_total_deg": 24.2,
+      "final_height_m": 0.219,
+      "final_up_z": 1.0,
+      "final_four_wheel_contact_fraction": 1.0,
+      "final_pose_mse": 0.0002
+    },
+    "video": "videos/roll/cyberduck_roll_v5.mp4"
+  },
+  "limitations": [
+    "Roll trajectory is an open-loop 120-step action table composed of several constant stages; action jumps at stage boundaries remain (max per-step action jump 8.84) and should be smoothed in a follow-up iteration without breaking the head-pivot contact sequence.",
+    "Validated only in nominal MuJoCo (DR/action delay/obs noise disabled); not validated on hardware; calibrate timing-belt scale, latency and add joint/wheel safety limits.",
+    "Roll is sagittal and yaw-invariant; starts from upright HOME; use standup package for arbitrary fallen starts."
+  ]
+}

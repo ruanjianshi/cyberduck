@@ -1,0 +1,167 @@
+defaults:
+  - _self_
+  - task: pi_plus_ufo/mujoco
+
+# UFO (RoboParty Lab) multi-design learner settings for pi_plus.
+# algorithm=fb/fb_cpr_aux (FB-CPR-Aux baseline), tech (TeCH), ibfm (I-BFM LOGO),
+# pbfm (P-BFM perceptive components; requires depth-enabled task).
+algo:
+  algo: ufo
+  algo_log_name: ufo
+  algorithm: fb
+  load_run: "-1"
+  checkpoint: -1
+  resume: false
+  seed: 0
+  num_envs: 1024
+  iterations: 8000
+  log_every: 50
+  ckpt_every: 2000
+  log_backend: csv
+
+  # Shared observation / latent settings.
+  z_dim: 256
+  norm_z: true
+  actor_std: 0.05
+  seq_length: 8
+  history_length: 4
+  z_geometry: hypersphere
+  poincare_radius: 1.0
+  poincare_eps: 1.0e-6
+  shared_critic: true
+
+  # FB-CPR-Aux / I-BFM networks (UFO default: 1024-wide residual).
+  f_hidden_dim: 1024
+  f_hidden_layers: 6
+  f_embedding_layers: 2
+  f_model: residual
+  f_num_parallel: 2
+  b_hidden_dim: 256
+  b_hidden_layers: 1
+  b_norm: true
+  actor_hidden_dim: 1024
+  actor_hidden_layers: 6
+  actor_embedding_layers: 2
+  actor_model: residual
+  critic_hidden_dim: 1024
+  critic_hidden_layers: 6
+  critic_embedding_layers: 2
+  critic_model: residual
+  critic_num_parallel: 2
+  aux_critic_hidden_dim: 1024
+  aux_critic_hidden_layers: 6
+  aux_critic_embedding_layers: 2
+  aux_critic_model: residual
+  aux_critic_num_parallel: 2
+  discriminator_hidden_dim: 1024
+  discriminator_hidden_layers: 3
+
+  # FB-CPR-Aux training defaults (UFO FB).
+  lr_f: 3.0e-4
+  lr_b: 1.0e-5
+  lr_actor: 3.0e-4
+  lr_critic: 3.0e-4
+  lr_discriminator: 1.0e-5
+  lr_aux_critic: 3.0e-4
+  weight_decay: 0.0
+  weight_decay_discriminator: 0.0
+  clip_grad_norm: 0.0
+  fb_target_tau: 0.01
+  critic_target_tau: 0.005
+  ortho_coef: 100.0
+  train_goal_ratio: 0.2
+  fb_pessimism_penalty: 0.0
+  actor_pessimism_penalty: 0.5
+  critic_pessimism_penalty: 0.5
+  aux_critic_pessimism_penalty: 0.5
+  stddev_clip: 0.3
+  q_loss_coef: 0.0
+  batch_size: 1024
+  discount: 0.98
+  use_mix_rollout: true
+  update_z_every_step: 100
+  z_buffer_size: 8192
+  rollout_expert_trajectories: true
+  rollout_expert_trajectories_length: 250
+  rollout_expert_trajectories_percentage: 0.5
+  expert_asm_ratio: 0.6
+  relabel_ratio: 0.8
+  grad_penalty_discriminator: 10.0
+  reg_coeff: 0.05
+  reg_coeff_aux: 0.02
+  scale_reg: true
+
+  # TeCH (UFO --agent tech) defaults.
+  tech_lr_goal_encoder: 8.0e-7
+  tech_lr_actor: 5.0e-5
+  tech_lr_critic: 5.0e-5
+  tech_lr_discriminator: 2.0e-6
+  tech_lr_aux_critic: 2.0e-5
+  tech_update_z_every_step: 10
+  tech_relabel_ratio: 0.4
+  use_tech_pretrain: true
+  tech_pretrain_env_steps: 200000
+  dual_reg: true
+  dual_lam_init: 3000.0
+  lr_dual_lam: 4.0e-5
+  dual_slack: 1.0
+  tech_softplus_scale: 500.0
+  tech_softplus_beta: 0.01
+  tech_te_during_rl: true
+  tech_reward_scale: 1.0
+  disc_reward_coef: 0.5
+  tech_reg_coeff_disc: 0.03
+  tech_reg_coeff_aux: 0.01
+
+  # I-BFM LOGO (local-goal objective geometry) defaults.
+  ibfm_logo_enabled: true
+  ibfm_local_coef: 0.5714285714285714
+  ibfm_goal_coef: 0.42857142857142855
+  ibfm_residual_coef: 0.02
+  ibfm_future_horizon: 8
+
+  # P-BFM perception / ERI context defaults.
+  pbfm_depth_key: depth_image
+  pbfm_depth_channels: 8
+  pbfm_depth_height: 18
+  pbfm_depth_width: 32
+  pbfm_depth_latent_dim: 256
+  pbfm_depth_frame_feature_dim: 128
+  pbfm_depth_first_conv_stride: 2
+  pbfm_estimated_velocity_enabled: true
+  pbfm_velocity_supervision_updates_depth: false
+  pbfm_heading_context_enabled: true
+  pbfm_velocity_critic_enabled: true
+
+  # Run controls.
+  num_seed_steps: 10240
+  update_agent_every: 1024
+  num_agent_updates: 16
+  buffer_size: 5120000
+  buffer_device: cpu
+  checkpoint_every_steps: 5000000
+  log_every_steps: 100000
+  autosave_buffer: false
+  save_buffer: false
+  compile: false
+  amp: none
+
+training:
+  task_name: PiPlusUFO
+  sim_backend: mjwarp
+  play_only: false
+  device: null
+  collector_tensor_device: auto
+  sim2sim_strict: true
+  log_root: null
+  log_dir: null
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  job:
+    chdir: false
+  job_logging:
+    root:
+      handlers: [console]

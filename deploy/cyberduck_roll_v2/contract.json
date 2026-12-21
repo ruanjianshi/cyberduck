@@ -1,0 +1,80 @@
+{
+  "model": "cyberduck_roll_v2",
+  "task": "CyberDuckRollFlat",
+  "description": "Forward roll v2: sagittal-symmetric roll prefix (12 phases x 8 steps = 96 steps at 50 Hz) followed by a learned landing MLP (steps 96..159) and HOME-standing MLP (steps >=160), packaged as a single time-indexed 59->14 ONNX policy. Validated in nominal MuJoCo task env: true over-the-head forward roll >=360 deg (aligned projection), inversion, head-top contact, and stationary four-wheel HOME recovery with heading preserved.",
+  "source": {
+    "roll_prefix_table": "models/roll/roll_prefix_table_12x14.npy (12 phases x 14-D symmetric actions; each phase held 8 control steps)",
+    "landing_policy": "models/roll/landing_model_1000.pt (logs/rsl_rl_ppo/CyberDuckRollFlat/2026-12-18_02-43-39_mujoco/model_1000.pt)",
+    "stand_policy": "models/standup/stand_model_1499.pt (logs/rsl_rl_ppo/CyberDuckStandUpFlat/warmstart_stand_s03/model_1499.pt)",
+    "schedule": "step<96: roll prefix table[min(step//8,11)]; 96<=step<160: landing MLP(obs with obs[46:59]=0); step>=160: stand MLP(obs with obs[46:59]=0) with raw action[7]=0 and raw action[12:14] clamped to [-0.5,0.5]",
+    "stand_postprocess": "raw action[7] (head_roll) = 0; raw action[12:14] = clamp(raw, -0.5, 0.5) -> wheel velocity targets +/-10 rad/s"
+  },
+  "onnx": {
+    "files": ["policy.onnx", "policy.onnx.data"],
+    "inputs": {
+      "obs": [1, 59]
+    },
+    "outputs": {
+      "actions": [1, 14]
+    },
+    "opset": 18,
+    "parity_max_abs_diff_vs_torch": 1.4e-06
+  },
+  "observation_59": {
+    "0:3": "base_ang_vel body frame (gyro)",
+    "3:6": "projected gravity in body frame (roll-task clean convention; upright = [0, 0, -1])",
+    "6:18": "joint_pos(12) minus HOME in order [l_hip_yaw,l_hip_roll,l_hip_pitch,l_calf,neck_pitch,head_pitch,head_yaw,head_roll,r_hip_yaw,r_hip_roll,r_hip_pitch,r_calf]",
+    "18:32": "joint_vel(14) entity order [l legs4,l_ankle,neck4,head_roll,r legs4,r_ankle]",
+    "32:46": "last_action(14) raw policy action from previous 50 Hz tick (postprocessed action actually sent to actuators)",
+    "46:59": "time-slot command: runner must write obs[46] = control step index since episode reset (float, 0,1,2,... at 50 Hz); obs[47:59] = 0. ONNX zeros the whole block [46:59] before feeding the landing/standing MLPs; the roll prefix uses obs[46] only."
+  },
+  "action_14": {
+    "joint_pos_12": "order [l_hip_yaw,l_hip_roll,l_hip_pitch,l_calf,neck_pitch,head_pitch,head_yaw,head_roll,r_hip_yaw,r_hip_roll,r_hip_pitch,r_calf]; target = HOME + 0.5 * action",
+    "wheel_vel_2": "order [l_ankle,r_ankle]; target angular velocity = 20 * action rad/s; stand stage actions already clamped to +/-0.5 (target +/-10 rad/s); for hardware add safety clamp and ramp if needed",
+    "HOME": {
+      "l_hip_yaw": 0.0,
+      "l_hip_roll": 0.0,
+      "l_hip_pitch": 1.134464,
+      "l_calf": -1.151917,
+      "neck_pitch": -1.521229,
+      "head_pitch": 1.451416,
+      "head_yaw": 0.0,
+      "head_roll": 0.0,
+      "r_hip_yaw": 0.0,
+      "r_hip_roll": 0.0,
+      "r_hip_pitch": 1.134464,
+      "r_calf": -1.151917
+    }
+  },
+  "validation": {
+    "protocol": "CyberDuckRollFlat MuJoCo task env, upright HOME start, nominal env (DR/action delay/obs noise disabled), 295-step 50 Hz episode, 32 envs x 4 reset seeds (1, 2, 777, 20261216), exported ONNX closed loop with step injected at obs[46]",
+    "metrics_mean_over_all_seeds": {
+      "success_fraction_all_criteria": 1.0,
+      "roll360_fraction_aligned_theta_ge_330deg": 1.0,
+      "inverted_fraction_min_body_up_z_lt_-0.7": 1.0,
+      "head_top_contact_fraction": 1.0,
+      "head_top_contact_steps_mean": 9.0,
+      "aligned_theta_max_mean_deg": 360.0,
+      "min_align_mean": 0.98,
+      "final_standing_fraction_last_50_steps": 1.0,
+      "final_height_mean_m": 0.219,
+      "final_tilt_mean_deg": 0.3,
+      "final_four_wheel_contact_fraction": 1.0,
+      "final_stance_joint_pose_mse": 0.001,
+      "final_planar_speed_mean_m_s": 0.03,
+      "planar_drift_mean_m": 0.53,
+      "falls": 0
+    },
+    "per_seed": {
+      "1": {"success": 1.0, "roll360": 1.0, "align": 0.98, "theta_deg": 360.0, "h": 0.219, "tilt": 0.3, "wheels": 1.0, "pe": 0.001, "vxy": 0.03},
+      "2": {"success": 1.0, "roll360": 1.0, "align": 0.98, "theta_deg": 360.0, "h": 0.219, "tilt": 0.3, "wheels": 1.0, "pe": 0.001, "vxy": 0.03},
+      "777": {"success": 1.0, "roll360": 1.0, "align": 0.98, "theta_deg": 360.0, "h": 0.219, "tilt": 0.3, "wheels": 1.0, "pe": 0.001, "vxy": 0.03},
+      "20261216": {"success": 1.0, "roll360": 1.0, "align": 0.98, "theta_deg": 360.0, "h": 0.219, "tilt": 0.3, "wheels": 1.0, "pe": 0.001, "vxy": 0.03}
+    }
+  },
+  "limitations": [
+    "Validated only in nominal MuJoCo task (domain randomization, 16-30 ms action delay and observation noise disabled in this iteration).",
+    "Roll prefix is an open-loop sagittal-symmetric action table; landing and stand stages are closed-loop MLPs inside the same ONNX. Reset the runner at the start of each roll episode and call at 50 Hz so the internal schedule aligns.",
+    "Not validated on real hardware; calibrate ankle velocity/timing-belt scale, wheel safety limits and control latency before deployment."
+  ]
+}
