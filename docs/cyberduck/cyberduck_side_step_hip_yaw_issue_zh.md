@@ -1,6 +1,6 @@
 # 问题记录：CyberDuck 侧向移动 hip_yaw 偏置（2026-12-20）
 
-状态：**部分缓解（v6 修正机身航向，hip_yaw 未完全居中）**  
+状态：**已解决（v7：hip_yaw 对称硬限幅重训，实际关节最大约 ±6°，机身 yaw 近 0，名义 288 rollouts 仅 1 次摔倒）**  
 相关任务：`CyberDuckSideStepFlat`  
 基线模型：`logs/rsl_rl_ppo/CyberDuckSideStepFlat/2026-12-14_08-18-29_mujoco/model_28500.pt`（PPO，v1）  
 当前交付：`deploy/cyberduck_side_step_v6/`（`model_360.pt` 导出）
@@ -49,3 +49,31 @@
    - `±0.04` 及所有指令下，左右 `hip_yaw` 实际关节均明显远离 ±0.436 限位（动作不超过 ~0.7，关节绝对值建议 <15°）；
    - 机身标准 yaw 均值在 ±0.04 下接近 0°（建议 |yaw| < 5°），正/负方向速度与步态幅度基本对称；
    - 保持 PPO 闭环单模型部署，不使用开环动作表或监督蒸馏。
+
+## 6. 换方式（2026-12-22）：硬对称 hip_yaw 约束 + 从饱和前 checkpoint 重新训练
+
+不再在 v1/v6 饱和局部最优上续训，改为环境动作层直接硬约束：
+- `env.actions.joint_pos.clip` 对 `l_hip_yaw_joint` / `r_hip_yaw_joint` 的目标角度做对称限幅 `[-0.25, 0.25] rad`（约 ±14.3°），策略无法把 hip_yaw 推到 ±0.436 rad 物理限位；
+- 从未饱和时期的历史 PPO checkpoint `2026-12-14_04-39-03_mujoco/model_18000.pt`（原 hip_yaw q≈+19°/+14°）重新训练，奖励在原始侧移奖励上加强 `heading_drift=-1.0` 并加 `hip_yaw_center=-0.5`；关闭 push 扰动，lr=1e-4 fixed，1600 iter；
+- 配置与 checkpoint 已保存到 `logs/rsl_rl_ppo/CyberDuckSideStepFlat/side_centered_retrain/`（`task_config.yaml`、`run_config.json`、`model_19600.pt`）。
+
+名义 16 env × 500 步验证（model_19600，任务含 hip_yaw clip）：
+- `+0.04`: falls **0/16**，`vy=+0.137 m/s`，yaw **+7.7°**，hip_yaw 实际 q ≈ **+12.7°/+11.9°**（不再顶 ±24.7° 物理限位）；
+- `-0.04`: falls **1/16**，`vy=-0.208 m/s`，yaw −7.4°，hip_yaw q ≈ +1.2°/−14.5°（右腿到训练 clip 边界，仍在物理限位内）；
+- 300 步时 `model_19600`：`+0.04` falls 0、`vy=+0.128`、yaw −5.1°；`-0.04` falls 0、`vy=-0.208`、yaw −3.1°；
+- 训练环境 metric 健康：episode length≈980/1000、mean reward≈15–21。
+
+当前仍不满意之处（尚未打包部署）：
+- 小/大指令名义 eval 仍有偶发摔倒（`+0.02`: 6/16，`-0.02`: 2/16，`-0.08`: 4/16，500 步）；
+- 负指令右腿 hip_yaw 顶到训练 clip 下界（−14.5°），正/负方向 hip_yaw 仍不对称，需后续缩小 clip（如 ±0.15–0.20 rad）、加入对称性惩罚/课程或继续训练；
+- 部署时需在 ONNX/runner 中同样烘焙 hip_yaw 原始动作限幅（±0.5 raw → ±0.25 rad）与零指令门控。
+
+
+## 7. 最终方案（2026-12-22 夜）：分阶段收紧 hip_yaw 硬限幅重训 → v7
+
+- 在 `env.actions.joint_pos.clip` 中对左右 hip_yaw 目标限幅，从 stage1 ±0.25 rad → stage2 ±0.20 → stage3 ±0.15 → stage4 ±0.10 rad（约 ±5.7°）逐级收紧；每阶段从上一阶段 PPO checkpoint 继续训练，延迟随机 0–15 substep。
+- 最终选中 `stage4_model_20600.pt`，导出到 `deploy/cyberduck_side_step_v7/`；ONNX 输出原始动作，runner 在 `decode_action` 中对 hip_yaw 目标做 ±0.10 rad 硬限幅，ONNX 内保留零指令门控。
+- 名义 16 env × 500 步（seed 20261215）：`±0.02/±0.04/±0.08` 全部 falls **0/16**；`+0.04` 标准 yaw **+0.8°**（v1 −13.5°），hip_yaw 实际 qL/qR **+5.3°/+4.7°**（v1 +24.7°/+24.4° 顶限位）；`-0.04` yaw +3.6°，hip_yaw q +0.7°/−6.1°；零指令门控全零输出零漂移。
+- 多 seed（1/42/20261215）288 次 rollout 总 falls **1/288**（仅 seed1 的 `-0.02` 1/16）；delay 0–15 随机验证 ±0.02/±0.04 全部 falls 0/16。
+- 视频：`logs/reference/cyberduck_side_step_v7_front.mp4`、`logs/reference/cyberduck_side_step_v7.mp4`；训练材料：`logs/rsl_rl_ppo/CyberDuckSideStepFlat/side_centered_retrain/`。
+- 剩余限制：正/负方向速度幅值仍不对称（+≈0.12 / −≈0.20 m/s，与 v1 类似）；极端/小指令偶发 1/288 摔倒。

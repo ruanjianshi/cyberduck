@@ -23,7 +23,7 @@ from typing import Any
 
 import torch
 import torch.nn.functional as F
-
+ 
 from ..buffers import ZBuffer
 from ..config import FBModelConfig, TeCHTrainConfig
 from ..networks import (

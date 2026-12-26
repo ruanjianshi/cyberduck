@@ -200,3 +200,34 @@ ONNX parity 1.67e-6，runner selftest 通过，名义 16 env × 500 步：
   - ONNX parity `3.81e-6`，runner selftest 通过；步态统计（+0.04 300 步）左/右腾空 0.280/0.643、双脚同着地 0.083、右足最大 z≈0.097 m，与 v1 基本一致，无拖行。
   - 视频：`logs/reference/cyberduck_side_step_v6_front.mp4`（正视图）、`logs/reference/cyberduck_side_step_v6.mp4`（3/4 侧视），均镜像到 `cyberduck/videos/side_step/`。
 - **剩余限制**：v6 修正的是机身航向偏置（`±0.04` 下 yaw 接近 0）并略降右腿 hip_yaw；左 leg hip_yaw 仍接近正限位（约 +24.6°），并未完全居中；`±0.02`、`±0.08` 仍有 1–4/16 偶发摔倒，与 v1 的小/大指令脆弱性相近。彻底居中左右 hip_yaw 需要从站姿 warmstart 重新训练一套对称居中步态（当前短时残差微调会在拉离限位时破坏支撑协调）。
+
+---
+
+## 11. 2026-12-22 换方式：hip_yaw 硬对称限幅重训（v7 最终交付）
+
+### 11.1 为什么换方式
+- v6 仍是在 v1 局部最优上修补，hip_yaw 实际关节仍接近物理限位；多轮动作惩罚只会在“拉离限位→步态崩”之间权衡。
+- 新方案：不再从 v1/v6 续训；在环境动作层用 `env.actions.joint_pos.clip` 对左右 hip_yaw 目标做**对称硬限幅**，从饱和前的历史 PPO checkpoint 重新训练，并对动作延迟做 0–15 substep 随机化，使策略同时适配无延迟名义仿真和真实 16–30 ms 延迟。
+
+### 11.2 分阶段训练链（均为 PPO 单 MLP 59→512→256→128→10）
+| 阶段 | 起始 checkpoint | hip_yaw 目标限幅 | 关键奖励/设置 | 选中 checkpoint |
+|---|---|---|---|---|
+| 1 | `2026-12-14_04-39-03_mujoco/model_18000.pt`（未饱和 PPO） | ±0.25 rad | heading_drift -1.0, hip_yaw_center -0.5, 关闭 push | `model_19600.pt` |
+| 2 | stage1 | ±0.20 rad | hip_yaw_action 惩罚(±0.35, -2), center -1.0, heading -1.5, delay 随机 0–15 | `stage2_model_19900.pt` |
+| 3 | stage2 | ±0.15 rad | hip_yaw_action(±0.25,-5), center -2.0, heading -2.0, delay 0–15 | `stage3_model_20100.pt` |
+| 4 | stage3 | ±0.10 rad（~5.7°） | hip_yaw_action(±0.15,-5), center -2.0, heading -2.0, delay 0–15 | **`stage4_model_20600.pt`** |
+
+- 训练材料目录：`logs/rsl_rl_ppo/CyberDuckSideStepFlat/side_centered_retrain/`（`stage{1..4}_task_config.yaml`、`stage{2..4}_run_config.json`、各阶段 checkpoint）。
+- 每一阶段约 1000–1500 iter（512 env，CPU 约 1s/iter）；训练环境 episode length≈990/1000、mean reward≈17–21，健康。
+
+### 11.3 最终 v7（`deploy/cyberduck_side_step_v7/`）
+- 最终模型 `stage4_model_20600.pt` 由多 checkpoint、多 seed 扫描选出；ONNX 输出**原始策略动作**，部署 runner `decode_action` 对 hip_yaw 关节目标做 ±0.10 rad 硬限幅，并保留零指令门控（ONNX 内）；ONNX parity `3.81e-6`，runner selftest 通过。
+- 名义验证（16 env × 500 步，clean nominal，seed 20261215）：
+  - `+0.04`: falls **0/16**，`vy=+0.125 m/s`，标准 yaw **+0.8°**，hip_yaw 实际 qL/qR **+5.3°/+4.7°**（v1 为 +24.7°/+24.4° 顶限位，yaw −13.5°）；
+  - `-0.04`: falls **0/16**，`vy=-0.202 m/s`，yaw +3.6°，hip_yaw qL/qR +0.7°/−6.1°；
+  - `±0.02`、`±0.08`：全部 falls **0/16**，hip_yaw 最大约 ±6.1°；
+  - 零指令：门控输出全零，四轮 HOME 零漂移。
+- 多 seed 稳健性（seed 1/42/20261215 × 6 指令 × 16 env × 500 步 = 288 rollouts）：总 falls **1/288**（仅 seed=1 的 `-0.02` 1/16）。
+- 延迟/DR 随机验证（16 env × 300 步，delay 0–15）：`±0.02/±0.04` 全部 falls 0/16，vy +0.166/-0.207（+0.04/-0.04）。
+- 视频：`logs/reference/cyberduck_side_step_v7_front.mp4`（正视图）、`logs/reference/cyberduck_side_step_v7.mp4`（3/4 侧视），镜像到 `cyberduck/videos/side_step/`。
+- 剩余限制：正/负方向侧移速度幅值仍不对称（+≈0.12 / -≈0.20 m/s，与 v1 类似）；多 seed 下极端/小指令仍有 1/288 偶发摔倒。
